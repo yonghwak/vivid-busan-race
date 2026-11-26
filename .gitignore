@@ -1,0 +1,16 @@
+# 레이스 코드만 올림 (발표 자료 등 다른 파일은 제외)
+/*
+!/.gitignore
+!/README.md
+!/race/
+!/reference/
+
+# 파이썬/맥 부산물
+__pycache__/
+*.pyc
+.DS_Store
+
+# 주행 리뷰 데이터 (영상·로그는 크고 매번 바뀜 - 레포 밖에서 관리)
+race/review/videos/
+race/review/logs/
+race/review/runs/

@@ -1,0 +1,307 @@
+#!/usr/bin/env python3
+"""
+레이스 시뮬 코어 - ROS 없이 RaceBrain(주행 로직 + 올인원 회피 엔진)을 돌린다.
+
+배 모델 (단순 운동학, 실제 선체 응답 아님):
+  - 속도 = fwd x 1.0 m/s 로 1초 지연, 회전율 = turn x 1.2 rad/s
+  - 선체 = 배 축 위 원 3개 (선수 +0.35, 중앙, 선미 -0.35 m, 반경 0.3) = 대략 1.0 x 0.6 m 카타마란
+  - 부딪히면 그 틱 이동을 취소하고 속도 0 (부표에 '걸려서' 밀고 있는 상태를 흉내)
+  - 라이다는 실제처럼 '선수'(+0.4 m)에 있고, 0.45 m 보다 가까운 점은 0 으로 지움 (scan_min_range)
+    -> 붙어 있는 부표가 라이다에서 사라지는 실제 현상까지 재현
+접촉 = 선체와 장애물 간격 0.10 m 이하. 연속 접촉 시간을 잰다 (대회: 10초 이상이면 실격).
+"""
+import math
+import os
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import race_run as rr  # noqa: E402
+
+ALLINONE = os.environ.get('RACE_ALLINONE', os.path.join(HERE, '..', 'reference', 'allinone_final.py'))
+NS = rr.load_allinone(ALLINONE)
+NS['M5_MEM_SEC'] = rr.MEM_SEC          # 레이스 기본값 (race_run main 과 같게)
+RaceBrain = rr.make_race_brain(NS)
+wrap = NS['wrap']
+
+LAT0, LON0 = 35.1000, 129.0400
+M_LAT = 111320.0
+M_LON = 111320.0 * math.cos(math.radians(LAT0))
+DT = 0.1
+HULL = ((0.35, 0.3), (0.0, 0.3), (-0.35, 0.3))   # (배 축 위치, 반경) - 화면 표시용
+HULL_HALF, HULL_R = 0.35, 0.3                    # 충돌 판정용 캡슐 (축 반길이, 반경)
+LIDAR_FWD = 0.4
+SCAN_MIN = 0.45
+CONTACT_GAP = 0.10
+
+
+def to_ll(x, y):
+    return LAT0 + y / M_LAT, LON0 + x / M_LON
+
+
+def seg_dist(px, py, ax, ay, bx, by):
+    dx, dy = bx - ax, by - ay
+    L2 = dx * dx + dy * dy
+    u = 0.0 if L2 == 0 else max(0.0, min(1.0, ((px - ax) * dx + (py - ay) * dy) / L2))
+    return math.hypot(px - ax - u * dx, py - ay - u * dy)
+
+
+class Mover:
+    """움직이는 장애물 (상대 보트). path = [(x, y), ...] 를 speed 로 따라가고 끝에서 멈춤."""
+    def __init__(self, path, speed, r=0.5, delay=0.0):
+        self.path, self.speed, self.r, self.delay = list(path), speed, r, delay
+        self.x, self.y = path[0]
+        self.k = 1
+        self.t = 0.0
+
+    def step(self, dt):
+        self.t += dt
+        if self.t < self.delay or self.k >= len(self.path):
+            return
+        tx, ty = self.path[self.k]
+        d = math.hypot(tx - self.x, ty - self.y)
+        s = self.speed * dt
+        if d <= s:
+            self.x, self.y = tx, ty
+            self.k += 1
+        else:
+            self.x += (tx - self.x) / d * s
+            self.y += (ty - self.y) / d * s
+
+
+class Sim:
+    def __init__(self, wps_xy, obstacles=(), walls=(), movers=(), x=0.0, y=0.0, psi=0.0, log=None,
+                 noise=True, seed=1):
+        import random
+        self.rnd = random.Random(seed)
+        self.noise = noise                  # GPS 위치 σ 3 cm, 선수각 σ 0.3°, 속도 σ 0.02 m/s (추적기 가짜 속도 시험용)
+        self.min_clear_mover = 99.0
+        self.x, self.y, self.psi, self.v = x, y, psi, 0.0
+        self.obs = list(obstacles)          # [(x, y, 반경)]
+        self.walls = list(walls)            # [(x1, y1, x2, y2)]
+        self.movers = list(movers)
+        self.wps_xy = list(wps_xy)
+        self.logs = []
+        self._log_cb = log
+
+        def _log(m):
+            self.logs.append(m)
+            if self._log_cb:
+                self._log_cb(m)
+        self.brain = RaceBrain({}, {}, {}, ['avoid'], log=_log, waypoints=[to_ll(*p) for p in wps_xy])
+        self.t = 1000.0
+        self.gps_on = True
+        self.hist = []                      # (t, fwd, turn, v, x, y, info)
+        self.min_clear = 99.0
+        self.contact = 0.0                  # 지금 이어지는 접촉 시간
+        self.contact_max = 0.0
+        self.contact_events = 0
+        self.last_scan = ([], [])
+
+    # ---------- 기하 ----------
+    def circles(self):
+        return [(o[0], o[1], o[2]) for o in self.obs] + [(m.x, m.y, m.r) for m in self.movers]
+
+    def hull_pts(self, x, y, psi):
+        return [(x + a * math.sin(psi), y + a * math.cos(psi), r) for a, r in HULL]
+
+    def clearance(self, x, y, psi):
+        """선체 = 매끈한 캡슐 (축 길이 0.7 m + 반경 0.3 = 1.0 x 0.6 m).
+        2026-11-26: 원 3개를 이어 붙인 모델은 원 사이 '오목한 홈'에 부표가 끼어 실제보다 빠지지 않았음 -> 캡슐로 교체."""
+        s, c = math.sin(psi), math.cos(psi)
+        bx, by = x + HULL_HALF * s, y + HULL_HALF * c
+        sx, sy = x - HULL_HALF * s, y - HULL_HALF * c
+        best = 99.0
+        for ox, oy, r in self.circles():
+            best = min(best, seg_dist(ox, oy, sx, sy, bx, by) - r - HULL_R)
+        for w in self.walls:
+            for k in range(9):                         # 벽은 선체 축 위 9점으로 근사
+                u = k / 8.0
+                best = min(best, seg_dist(sx + (bx - sx) * u, sy + (by - sy) * u, *w) - HULL_R)
+        return best
+
+    def scan(self):
+        lx, ly = self.x + LIDAR_FWD * math.sin(self.psi), self.y + LIDAR_FWD * math.cos(self.psi)
+        circ = self.circles()
+        angles, ranges = [], []
+        for i in range(360):
+            a = math.radians(i - 180)               # 배 기준, 왼쪽 +
+            h = self.psi - a
+            dx, dy = math.sin(h), math.cos(h)
+            best = 0.0
+            for ox, oy, r in circ:
+                fx, fy = ox - lx, oy - ly
+                along = fx * dx + fy * dy
+                if along <= 0:
+                    continue
+                perp2 = fx * fx + fy * fy - along * along
+                if perp2 > r * r:
+                    continue
+                d = along - math.sqrt(r * r - perp2)
+                if d > 0 and (best == 0.0 or d < best):
+                    best = d
+            for x1, y1, x2, y2 in self.walls:
+                ex, ey = x2 - x1, y2 - y1
+                den = dx * ey - dy * ex
+                if abs(den) < 1e-9:
+                    continue
+                qx, qy = x1 - lx, y1 - ly
+                tr = (qx * ey - qy * ex) / den
+                u = (qx * dy - qy * dx) / den
+                if tr > 0 and 0 <= u <= 1 and (best == 0.0 or tr < best):
+                    best = tr
+            angles.append(a)
+            ranges.append(best if SCAN_MIN <= best < 25.0 else 0.0)
+        return angles, ranges
+
+    # ---------- 진행 ----------
+    def sense(self):
+        if self.gps_on:
+            if self.noise:
+                g = self.rnd.gauss
+                self.brain.set_gps(self.t, *to_ll(self.x + g(0, 0.03), self.y + g(0, 0.03)),
+                                   wrap(self.psi + g(0, math.radians(0.3))), max(0.0, abs(self.v) + g(0, 0.02)))
+            else:
+                self.brain.set_gps(self.t, *to_ll(self.x, self.y), self.psi, abs(self.v))
+        self.last_scan = self.scan()
+        self.brain.set_scan(self.t, *self.last_scan)
+
+    def tick(self):
+        self.sense()
+        fwd, turn, info = self.brain.step(self.t)
+        self.hist.append((self.t, fwd, turn, self.v, self.x, self.y, info))
+        for m in self.movers:
+            m.step(DT)
+        self.v += (fwd * 1.0 - self.v) * DT / 1.0
+        npsi = wrap(self.psi - turn * 1.2 * DT)      # angular.z + = 좌회전 = 방위 감소
+        nx = self.x + self.v * math.sin(npsi) * DT
+        ny = self.y + self.v * math.cos(npsi) * DT
+        if self.clearance(nx, ny, npsi) < 0:
+            # 부딪힘: 실제 선체는 부표에 눌려도 '미끄러지듯' 일부 움직임은 됨.
+            # 회전+이동이 안 되면 -> 이동만 -> 회전만 순서로 되는 만큼만 허용 (2026-11-26: 전부 취소하면 실제보다 훨씬 잘 끼임)
+            tx = self.x + self.v * math.sin(self.psi) * DT
+            ty = self.y + self.v * math.cos(self.psi) * DT
+            if self.clearance(tx, ty, self.psi) >= 0:
+                self.x, self.y = tx, ty
+                self.v *= 0.5                          # 스치며 감속
+            elif self.clearance(self.x, self.y, npsi) >= 0:
+                self.psi = npsi
+                self.v = 0.0
+            else:
+                self.v = 0.0
+        else:
+            self.x, self.y, self.psi = nx, ny, npsi
+        c = self.clearance(self.x, self.y, self.psi)
+        self.min_clear = min(self.min_clear, c)
+        for hx, hy, hr in self.hull_pts(self.x, self.y, self.psi):
+            for m in self.movers:
+                self.min_clear_mover = min(self.min_clear_mover, math.hypot(m.x - hx, m.y - hy) - m.r - hr)
+        if c <= CONTACT_GAP:
+            if self.contact == 0.0:
+                self.contact_events += 1
+            self.contact += DT
+            self.contact_max = max(self.contact_max, self.contact)
+        else:
+            self.contact = 0.0
+        self.t += DT
+        return fwd, turn, info
+
+    def go(self):
+        self.sense()
+        self.brain.request_go(self.t)
+
+    def run(self, sec, until_done=True):
+        for _ in range(int(sec / DT)):
+            self.tick()
+            if until_done and self.brain.done_t is not None:
+                break
+
+    def result(self):
+        b = self.brain
+        return {
+            'done': b.done_t is not None,
+            'time': round(b.done_t - b.t_go, 1) if b.done_t is not None else None,
+            'legs': len(b.leg_log),
+            'contact_events': self.contact_events,
+            'contact_max': round(self.contact_max, 1),
+            'dq_10s': self.contact_max >= 10.0,
+            'min_clear': round(self.min_clear, 2),
+            'boat_clear': round(self.min_clear_mover, 2) if self.movers else None,
+        }
+
+
+# ======================= 시나리오 =======================
+def _canal(x0, x1, y0, y1):
+    return [(x0, y0, x0, y1), (x1, y0, x1, y1)]
+
+
+SCENARIOS = {
+    'slalom': dict(
+        desc='부표 3개 지그재그 (기본)',
+        wps=[(0, 30)], obstacles=[(0.3, 10, 0.3), (-1.2, 16, 0.3), (1.0, 21, 0.3)]),
+    'buoy_on_line': dict(
+        desc='진행선 정중앙에 부표 + 바로 옆 부표 (좁은 덩어리)',
+        wps=[(0, 25)], obstacles=[(0.0, 10, 0.35), (0.9, 10.3, 0.3), (-0.9, 10.3, 0.3)]),
+    'narrow_gap': dict(
+        desc='가로로 늘어선 부표줄, 틈 0.8 m (통과 불가 폭) - 밀고 들어가는 상황',
+        wps=[(0, 25)], obstacles=[(x * 1.4, 12, 0.3) for x in range(-2, 3)]),
+    'tight_gap_ok': dict(
+        desc='가로 부표줄에 통과 가능한 틈 하나 (부표 사이 1.3 m) - 조심해서 통과해야 함',
+        wps=[(0, 25)], obstacles=[(-3.2, 12, 0.3), (-1.6, 12, 0.3), (1.6, 12, 0.3), (3.2, 12, 0.3)]),
+    'opponent_slow': dict(
+        desc='토너먼트: 상대 보트가 진행선 위에서 느리게(0.3 m/s) 앞서 감 - 추월',
+        wps=[(0, 35)], movers=[dict(path=[(0.2, 6), (0.2, 40)], speed=0.3, r=0.55)]),
+    'canal_corner': dict(
+        desc='수로 벽(폭 7 m) + 코너 + 벽 쪽 부표',
+        wps=[(0, 20), (12, 26)], walls=_canal(-3.5, 3.5, -2, 22) + [(-3.5, 22, 8, 30), (3.5, 22, 14, 22)],
+        obstacles=[(2.6, 12, 0.3), (-1.0, 17, 0.3)]),
+    'opponent_stall': dict(
+        desc='토너먼트: 앞서 가던 상대 보트가 진행선 위에서 멈춤',
+        wps=[(0, 30)], movers=[dict(path=[(0.3, 4), (0.3, 13)], speed=0.5, r=0.55)]),
+    'opponent_cross_late': dict(
+        desc='토너먼트: 상대 보트가 앞을 늦게 가로지름 - 최대 출력이면 먼저 통과 가능',
+        wps=[(0, 30)], movers=[dict(path=[(-9, 17), (9, 17)], speed=0.6, r=0.55, delay=8.0)]),
+    'opponent_ahead': dict(
+        desc='토너먼트: 상대 보트가 0.7 m/s 로 앞서 감 - 계산상 앞지를 수 있음 -> 옆 차선으로 최대 출력 추월',
+        wps=[(0, 40)], movers=[dict(path=[(0.2, 4), (0.2, 60)], speed=0.7, r=0.55)]),
+    'opponent_fast': dict(
+        desc='토너먼트: 상대 보트가 0.8 m/s 로 앞서 감 - 남은 거리로는 못 앞지름 -> 간격 두고 따라가기',
+        wps=[(0, 40)], movers=[dict(path=[(0.2, 4), (0.2, 60)], speed=0.8, r=0.55)]),
+    'opponent_cross': dict(
+        desc='토너먼트: 상대 보트가 옆에서 가로질러 옴',
+        wps=[(0, 30)], movers=[dict(path=[(-8, 14), (8, 10)], speed=0.6, r=0.55, delay=4.0)]),
+}
+
+
+def random_field(seed, dense):
+    """비교용 랜덤 부표밭 (sim 비교 스크립트와 같은 생성식). dense = 10~14개, 최소 간격 1.0 m."""
+    import random
+    rnd = random.Random(seed * 7 + dense)
+    n, sep = (rnd.randint(10, 14), 1.0) if dense else (rnd.randint(7, 11), 1.25)
+    obs, tries = [], 0
+    while len(obs) < n and tries < 5000:
+        tries += 1
+        x, y = rnd.uniform(-2.6, 2.6), rnd.uniform(6, 26)
+        if all(math.hypot(x - o[0], y - o[1]) > sep for o in obs):
+            obs.append((x, y, 0.3))
+    return obs
+
+
+SCENARIOS['dense_field'] = dict(
+    desc='촘촘한 랜덤 부표밭 (rd:20) - 부표 14개, 가운데 3 x 3 m 에 6개 몰림',
+    wps=[(0, 32)], obstacles=random_field(20, True))
+
+
+def make_sim(name, log=None, seed=1):
+    sc = SCENARIOS[name]
+    movers = [Mover(**m) for m in sc.get('movers', [])]
+    return Sim(sc['wps'], obstacles=sc.get('obstacles', ()), walls=sc.get('walls', ()), movers=movers, log=log,
+               seed=seed)
+
+
+if __name__ == '__main__':
+    for name in SCENARIOS:
+        s = make_sim(name)
+        s.go()
+        s.run(150.0)
+        print(f'{name:<15} {s.result()}')

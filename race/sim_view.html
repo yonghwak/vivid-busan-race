@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>레이스 시뮬</title>
+<style>
+:root{--bg:#f6f7f9;--panel:#fff;--ink:#1d2330;--mute:#6b7385;--line:#dde1e8;--water:#e8f1f8;
+--boat:#1f6feb;--trail:#7aa7e8;--buoy:#e5534b;--wall:#57606a;--mover:#a371f7;--wp:#2da44e;--scan:#d29922;--warn:#cf222e;--ok:#2da44e}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0d1117;--panel:#161b22;--ink:#e6edf3;--mute:#8b949e;--line:#30363d;--water:#0f1d2b;
+--boat:#58a6ff;--trail:#1f6feb;--buoy:#f85149;--wall:#8b949e;--mover:#bc8cff;--wp:#3fb950;--scan:#e3b341;--warn:#f85149;--ok:#3fb950}}
+:root[data-theme="dark"]{--bg:#0d1117;--panel:#161b22;--ink:#e6edf3;--mute:#8b949e;--line:#30363d;--water:#0f1d2b;
+--boat:#58a6ff;--trail:#1f6feb;--buoy:#f85149;--wall:#8b949e;--mover:#bc8cff;--wp:#3fb950;--scan:#e3b341;--warn:#f85149;--ok:#3fb950}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 -apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo",sans-serif}
+.wrap{display:grid;grid-template-columns:minmax(0,1fr) 360px;gap:12px;padding:12px;height:100vh}
+@media (max-width:900px){.wrap{grid-template-columns:1fr;height:auto}#cv{height:60vh!important}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+#cv{width:100%;height:100%;background:var(--water);border-radius:10px;border:1px solid var(--line);display:block}
+.side{display:flex;flex-direction:column;gap:10px;overflow:auto}
+h1{font-size:15px;margin:0 0 2px}.desc{color:var(--mute);font-size:13px}
+.row{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+button{font:inherit;font-size:12px;padding:4px 9px;border-radius:6px;border:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer}
+button.on{background:var(--boat);border-color:var(--boat);color:#fff}
+.stat{display:grid;grid-template-columns:auto 1fr;gap:3px 10px;font-variant-numeric:tabular-nums}
+.stat b{font-weight:600}.k{color:var(--mute)}
+.bar{height:10px;background:var(--bg);border:1px solid var(--line);border-radius:5px;position:relative;overflow:hidden}
+.bar i{position:absolute;top:0;bottom:0;left:0;background:var(--boat)}
+.bar .lim{position:absolute;top:-2px;bottom:-2px;width:2px;background:var(--warn)}
+.info{font-size:12.5px;min-height:3.2em;word-break:keep-all}
+.log{font:11.5px/1.5 ui-monospace,Menlo,monospace;color:var(--mute);white-space:pre-wrap;max-height:180px;overflow:auto}
+table{width:100%;border-collapse:collapse;font-size:12px;font-variant-numeric:tabular-nums}
+td,th{padding:2px 4px;border-bottom:1px solid var(--line);text-align:left}th{color:var(--mute);font-weight:500}
+.bad{color:var(--warn);font-weight:600}.good{color:var(--ok)}
+.legend{display:flex;flex-wrap:wrap;gap:10px;font-size:12px;color:var(--mute)}
+.legend span::before{content:"";display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:4px;vertical-align:-1px;background:var(--c)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <canvas id="cv"></canvas>
+  <div class="side">
+    <div class="card">
+      <h1 id="title">-</h1><div class="desc" id="desc"></div>
+      <div class="row" id="scen"></div>
+      <div class="row">
+        <button data-speed="1">1x</button><button data-speed="2">2x</button><button data-speed="4">4x</button><button data-speed="8">8x</button>
+        <button id="auto">자동 순환</button><button id="restart">다시</button>
+      </div>
+      <div class="row">
+        <button id="tactics">전술(조심·추월·가로지르기)</button><button id="guard">접촉 가드</button><button id="lidar">라이다 위치 보정</button><button id="mem">라이다 기억 2초</button>
+      </div>
+    </div>
+    <div class="card">
+      <div class="stat">
+        <span class="k">경과</span><b id="el">-</b>
+        <span class="k">구간</span><b id="leg">-</b>
+        <span class="k">속도</span><b id="spd">-</b>
+        <span class="k">명령</span><b id="cmd">-</b>
+        <span class="k">접촉</span><b id="ct">-</b>
+        <span class="k">모드</span><b id="mode">-</b>
+      </div>
+      <div style="margin-top:8px" class="k">연속 접촉 (빨간 선 = 10초 실격)</div>
+      <div class="bar"><i id="cbar"></i><div class="lim" style="left:83.3%"></div></div>
+      <div style="margin-top:8px" class="info" id="info"></div>
+    </div>
+    <div class="card"><div class="k" style="margin-bottom:4px">이벤트</div><div class="log" id="log"></div></div>
+    <div class="card"><div class="k" style="margin-bottom:4px">끝난 판</div>
+      <table><thead><tr><th>시나리오</th><th>설정</th><th>시간</th><th>접촉</th><th>최장</th></tr></thead><tbody id="hist"></tbody></table></div>
+    <div class="legend">
+      <span style="--c:var(--boat)">우리 배</span><span style="--c:var(--buoy)">부표</span><span style="--c:var(--mover)">상대 보트</span>
+      <span style="--c:var(--wp)">웨이포인트</span><span style="--c:var(--scan)">라이다 점</span>
+      <span style="--c:var(--mute)">추적: 정지물체</span><span style="--c:var(--mover)">추적: 배(화살표=2초 뒤)</span>
+    </div>
+  </div>
+</div>
+<script>
+const $ = id => document.getElementById(id);
+const cv = $('cv'), cx = cv.getContext('2d');
+let S = null, view = null, scenKey = null;
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+
+function ctl(q){ fetch('/ctl?' + q).then(() => { view = null; }); }
+document.querySelectorAll('[data-speed]').forEach(b => b.onclick = () => ctl('speed=' + b.dataset.speed));
+$('auto').onclick = () => ctl('auto=' + (S && S.auto ? 0 : 1));
+$('guard').onclick = () => ctl('guard=' + (S && S.guard ? 0 : 1));
+$('restart').onclick = () => ctl('restart=1');
+$('lidar').onclick = () => ctl('lidar=' + (S && S.lidar ? 0 : 1));
+$('mem').onclick = () => ctl('mem=' + (S && S.mem ? 0 : 1));
+$('tactics').onclick = () => ctl('tactics=' + (S && S.tactics ? 0 : 1));
+
+function fit(){
+  const r = cv.getBoundingClientRect(), dpr = devicePixelRatio || 1;
+  cv.width = r.width * dpr; cv.height = r.height * dpr;
+  let xs = [], ys = [];
+  const add = (x, y) => { xs.push(x); ys.push(y); };
+  S.wps.forEach(p => add(...p)); S.obstacles.forEach(o => add(o[0], o[1]));
+  S.walls.forEach(w => { add(w[0], w[1]); add(w[2], w[3]); }); S.movers.forEach(m => add(m[0], m[1]));
+  const x0 = Math.min(...xs) - 4, x1 = Math.max(...xs) + 4, y0 = Math.min(...ys) - 3, y1 = Math.max(...ys) + 3;
+  const k = Math.min(cv.width / (x1 - x0), cv.height / (y1 - y0));
+  view = {k, ox: (cv.width - k * (x1 - x0)) / 2 - k * x0, oy: (cv.height + k * (y1 - y0)) / 2 + k * y0, dpr};
+}
+const P = (x, y) => [view.ox + view.k * x, view.oy - view.k * y];
+
+function draw(){
+  if (!S) return;
+  if (!view || scenKey !== S.name) { scenKey = S.name; fit(); }
+  const k = view.k, d = view.dpr;
+  cx.clearRect(0, 0, cv.width, cv.height);
+  // 1 m 격자
+  cx.strokeStyle = css('--line'); cx.lineWidth = 1; cx.globalAlpha = .5;
+  for (let g = -60; g <= 60; g += 5) {
+    let [a, b] = P(g, -100), [c, e] = P(g, 100); cx.beginPath(); cx.moveTo(a, b); cx.lineTo(c, e); cx.stroke();
+    [a, b] = P(-100, g); [c, e] = P(100, g); cx.beginPath(); cx.moveTo(a, b); cx.lineTo(c, e); cx.stroke();
+  }
+  cx.globalAlpha = 1;
+  // 구간 선
+  cx.setLineDash([6 * d, 5 * d]); cx.strokeStyle = css('--wp'); cx.lineWidth = 1.5 * d; cx.beginPath();
+  S.wps.forEach((p, i) => { const [a, b] = P(...p); i ? cx.lineTo(a, b) : cx.moveTo(a, b); }); cx.stroke(); cx.setLineDash([]);
+  S.wps.forEach((p, i) => { if (!i) return; const [a, b] = P(...p);
+    cx.fillStyle = i <= S.leg ? css('--wp') : 'transparent'; cx.strokeStyle = css('--wp'); cx.lineWidth = 2 * d;
+    cx.beginPath(); cx.arc(a, b, 7 * d, 0, 7); cx.fill(); cx.stroke(); });
+  // 벽
+  cx.strokeStyle = css('--wall'); cx.lineWidth = 4 * d; cx.lineCap = 'round';
+  S.walls.forEach(w => { const [a, b] = P(w[0], w[1]), [c, e] = P(w[2], w[3]); cx.beginPath(); cx.moveTo(a, b); cx.lineTo(c, e); cx.stroke(); });
+  // 장애물
+  const circ = (o, col) => { const [a, b] = P(o[0], o[1]); cx.fillStyle = col; cx.beginPath(); cx.arc(a, b, o[2] * k, 0, 7); cx.fill(); };
+  S.obstacles.forEach(o => circ(o, css('--buoy'))); S.movers.forEach(o => circ(o, css('--mover')));
+  // 궤적
+  cx.strokeStyle = css('--trail'); cx.lineWidth = 2 * d; cx.globalAlpha = .7; cx.beginPath();
+  S.trail.forEach((p, i) => { const [a, b] = P(...p); i ? cx.lineTo(a, b) : cx.moveTo(a, b); }); cx.stroke(); cx.globalAlpha = 1;
+  // 추월용 가상 장애물 (상대 배 주변)
+  cx.fillStyle = css('--mover'); cx.globalAlpha = .18;
+  (S.inj || []).forEach(p => { const [a, b] = P(...p); cx.beginPath(); cx.arc(a, b, 0.55 * k, 0, 7); cx.fill(); });
+  cx.globalAlpha = 1;
+  // 추적 결과: 정지 물체 = 회색 고리, 배 = 보라 고리 + 속도 화살표 (2초 뒤 위치)
+  (S.tracks || []).forEach(tr => {
+    const [a, b] = P(tr.x, tr.y);
+    cx.strokeStyle = tr.boat ? css('--mover') : css('--mute'); cx.lineWidth = (tr.boat ? 2.5 : 1) * d;
+    cx.beginPath(); cx.arc(a, b, (tr.boat ? 0.9 : 0.5) * k, 0, 7); cx.stroke();
+    if (tr.boat) {
+      const [e, f] = P(tr.x + tr.vx * 2, tr.y + tr.vy * 2);
+      cx.beginPath(); cx.moveTo(a, b); cx.lineTo(e, f); cx.stroke();
+      cx.fillStyle = css('--mover'); cx.font = `${11 * d}px sans-serif`; cx.fillText('배', a + 0.9 * k, b - 0.9 * k);
+    }
+  });
+  // 라이다
+  cx.fillStyle = css('--scan'); S.scan.forEach(p => { const [a, b] = P(...p); cx.fillRect(a - 1.5 * d, b - 1.5 * d, 3 * d, 3 * d); });
+  // 배
+  const B = S.boat, s = Math.sin(B.psi), c = Math.cos(B.psi);
+  cx.fillStyle = S.contact > 0 ? css('--warn') : css('--boat'); cx.globalAlpha = .85;
+  S.hull.forEach(h => { const [a, b] = P(B.x + h[0] * s, B.y + h[0] * c); cx.beginPath(); cx.arc(a, b, h[1] * k, 0, 7); cx.fill(); });
+  cx.globalAlpha = 1;
+  const [a, b] = P(B.x, B.y), [e, f] = P(B.x + 1.2 * s, B.y + 1.2 * c);
+  cx.strokeStyle = css('--ink'); cx.lineWidth = 2 * d; cx.beginPath(); cx.moveTo(a, b); cx.lineTo(e, f); cx.stroke();
+}
+
+function panel(){
+  $('title').textContent = S.name; $('desc').textContent = S.desc;
+  const sc = $('scen');
+  if (sc.childElementCount !== Object.keys(S.scenarios).length) {
+    sc.innerHTML = ''; Object.entries(S.scenarios).forEach(([n, ds]) => {
+      const b = document.createElement('button'); b.textContent = n; b.title = ds; b.dataset.s = n;
+      b.onclick = () => ctl('scenario=' + n); sc.appendChild(b); });
+  }
+  sc.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.s === S.name));
+  document.querySelectorAll('[data-speed]').forEach(b => b.classList.toggle('on', +b.dataset.speed === S.speed));
+  $('auto').classList.toggle('on', S.auto); $('guard').classList.toggle('on', S.guard);
+  $('lidar').classList.toggle('on', S.lidar); $('mem').classList.toggle('on', S.mem);
+  $('tactics').classList.toggle('on', S.tactics); $('mode').textContent = S.mode;
+  $('el').textContent = S.elapsed.toFixed(1) + ' 초' + (S.done ? ' (완주)' : '');
+  $('leg').textContent = Math.min(S.leg + 1, S.wps.length - 1) + ' / ' + (S.wps.length - 1);
+  $('spd').textContent = S.boat.v.toFixed(2) + ' m/s';
+  $('cmd').textContent = '전진 ' + S.fwd.toFixed(2) + '  회전 ' + S.turn.toFixed(2);
+  $('ct').innerHTML = `${S.contact_events}회, 지금 ${S.contact.toFixed(1)}초, 최장 <span class="${S.contact_max >= 10 ? 'bad' : ''}">${S.contact_max.toFixed(1)}초</span>`;
+  const cb = $('cbar'); cb.style.width = Math.min(100, S.contact / 12 * 100) + '%';
+  cb.style.background = S.contact >= 7 ? css('--warn') : css('--boat');
+  $('info').textContent = S.info;
+  $('log').textContent = S.events.join('\n'); $('log').scrollTop = 1e9;
+  $('hist').innerHTML = S.history.slice().reverse().map(h =>
+    `<tr><td>${h.name}</td><td>${h.cfg}</td><td>${h.time ?? '-'}</td><td>${h.contact_events}</td>` +
+    `<td class="${h.dq_10s ? 'bad' : 'good'}">${h.contact_max}${h.dq_10s ? ' 실격' : ''}</td></tr>`).join('');
+}
+
+async function poll(){
+  try { S = await (await fetch('/state')).json(); panel(); draw(); } catch (e) {}
+  setTimeout(poll, 100);
+}
+addEventListener('resize', () => { view = null; draw(); });
+poll();
+</script>
+</body>
+</html>
