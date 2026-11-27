@@ -104,6 +104,7 @@ OVT_MARGIN_M = 2.0         # 추월이 끝나고도 결승까지 이만큼 남�
 OVT_LOOK = 3.0             # 추월 차선 조준 앞 거리
 OVT_FREE = 2.5             # 추월 방향으로 이만큼 뚫려 있어야 직접 조종 (아니면 엔진)
 FOLLOW_GAP = 2.5           # 못 앞지르면 이 간격 유지하며 따라감 (부딪히지 않게)
+FOLLOW_LAT = 1.4           # 상대 배가 내 진행선에서 옆으로 이 안일 때만 따라가기 감속 (선체 반폭 0.55+0.3 + 여유)
 OVT_PASS = 3.0             # 상대 배 앞으로 이만큼 더 지나야 복귀 시작
 OVT_BEHIND = 1.0
 OVT_AHEAD_MAX = 15.0       # 이 거리 안의 배만
@@ -354,7 +355,10 @@ def make_race_brain(ns):
             rel = v_me - lead['v']
             need = lead['gap'] + OVT_PASS + 1.0
             d_need = v_me * need / rel if rel > 0.1 else 1e9
+            # 남은 거리 = 이번 구간 나머지 + 남은 구간 전부 (구간 끝만 보면 중간점 직전마다 '추월 불가'가 됨, 대회장 시뮬 11/27)
             rem = L - al_me - OVT_MARGIN_M
+            for k in range(self.leg + 1, len(self.wps)):
+                rem += haversine(*self.wps[k - 1], *self.wps[k])
             side = None
             if d_need <= rem:
                 pref = 1.0 if xte_me <= lead['xte'] else -1.0  # 이미 있는 쪽 먼저 (+1 왼쪽 = xte 작은 쪽)
@@ -834,10 +838,12 @@ def make_race_brain(ns):
             if TACTICS:
                 self._caut_reset_check(t, s_pt, e_pt)
             fwd, turn, note = self._shape(fwd, turn, e_pt, t, keep=info.startswith('추월'))
-            if TACTICS and self.ovt['mode'] == 'FOLLOW':
-                # 못 앞지르는 배: 그 배 속도에 맞추고 FOLLOW_GAP 간격 유지 (뒤에서 들이받지 않게)
+            xte_me, al_me = self._xte(self.lat, self.lon, s_pt, e_pt)
+            if TACTICS and self.ovt['mode'] == 'FOLLOW' and abs(self.ovt['xte'] - xte_me) < FOLLOW_LAT:
+                # 못 앞지르는 배가 내 진행선 위에 있을 때만: 그 배 속도에 맞추고 FOLLOW_GAP 간격 유지 (뒤에서 들이받지 않게)
+                # 옆 차선에서 나란히 가는 배 때문에 감속하지 않음 (동시 출발 직후 출력 0 으로 서던 문제, 11/27)
                 o = self.ovt
-                gap = o['al'] - self._xte(self.lat, self.lon, s_pt, e_pt)[1]
+                gap = o['al'] - al_me
                 v_t = max(0.0, o['v'] + 0.4 * (gap - FOLLOW_GAP))
                 cap = v_t / max(self.v_per_cmd, 0.3)
                 if fwd > cap:

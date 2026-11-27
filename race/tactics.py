@@ -47,7 +47,8 @@ class Tracker:
     WIN = 2.0                # 속도 계산 창(초)
     MOVE_V = 0.30            # 이보다 빠르면 '움직임'
     MOVE_HOLD = 1.0          # 이 시간 이상 계속 움직여야 '배'로 확정 (0.6 -> 1.0: 다른 부표에 일부 가려진 부표가 0.36 m/s 로 오판, 11/26)
-    BOAT_W = 0.9             # 보이는 폭이 이 이상이면 배
+    BOAT_W = 0.9             # (안 씀) 보이는 폭이 이 이상이면 배
+    BOAT_MIN_W = 0.3         # 한 번도 이만큼 넓게 보인 적 없으면 배 아님 (노란 공 줄의 공 하나 0.2 m)
     YAW_HOLD = math.radians(25)   # 이보다 빨리 돌고 있으면 움직임 판정 보류
     KEEP = 1.0               # 안 보이면 지우는 시간 (배는 3초)
     KEEP_BOAT = 3.0
@@ -181,16 +182,18 @@ class Tracker:
         elif tr.speed > self.MOVE_V and net >= self.MOVE_NET and self.yaw_rate < self.YAW_HOLD:
             if tr.move_t is None:
                 tr.move_t = t
-            if t - tr.move_t >= self.MOVE_HOLD:
-                tr.moved = True
+            if t - tr.move_t >= self.MOVE_HOLD and m[2] >= self.BOAT_MIN_W:
+                tr.moved = True                            # 움직임을 확정하는 순간에도 폭 확인 (공 하나가 움직인 뒤 옆 공과 합쳐져 넓어지는 경우 제외)
         else:
             tr.move_t = None
 
     # ---------- 질의 ----------
     def is_boat(self, tr):
-        # 폭 기준(width_max >= BOAT_W)은 쓰지 않음: 붙어 있는 부표 3개, 벽 조각이 배로 오판됨 (2026-11-26 시뮬).
-        # 토너먼트는 동시 출발이라 상대 배는 반드시 한 번 움직이는 게 보인다 -> 움직임만으로 판정.
-        return tr.moved
+        # '크면 배' 기준(width_max >= BOAT_W)은 쓰지 않음: 붙어 있는 부표 3개, 벽 조각이 배로 오판됨 (2026-11-26 시뮬).
+        # 토너먼트는 동시 출발이라 상대 배는 반드시 한 번 움직이는 게 보인다 -> 움직임으로 판정.
+        # 단 '작으면 배 아님'(BOAT_MIN_W)은 씀: 노란 공 줄(0.6 m 간격)은 지나가며 옆 공으로 추적이 옮겨붙어
+        # 공 하나(폭 0.17 m)가 0.39 m/s 로 움직이는 것처럼 보임 (대회장 시뮬 11/27). 상대 배는 어느 방향이든 0.5 m 이상.
+        return tr.moved and tr.width_max >= self.BOAT_MIN_W
 
     def boats(self):
         return [tr for tr in self.tracks if self.is_boat(tr)]
