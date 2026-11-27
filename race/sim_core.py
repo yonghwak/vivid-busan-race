@@ -409,6 +409,12 @@ SCENARIOS['bukhang_duel'] = dict(
     wps=[BH_P1, BH_P2], start=BH_START, dyn=REAL_DYN, low=[_BH_TUBE_A, _BH_TUBE_B],
     movers=[dict(path=[(3.0, -1.5), (1.0, 3.0), BH_P1, _bh_leg2(15.0, 1.5), BH_P2], speed=1.5, r=0.55, delay=0.5)])
 
+SCENARIOS['bukhang_photo_fast'] = dict(
+    desc='북항 실측 + 사진 추정 장애물 + 토너먼트: 오른쪽 옆에서 같이 출발한 상대 배가 우리보다 빠름(2.2 m/s, 우리 약 1.8)',
+    wps=[BH_P1, BH_P2], start=BH_START, dyn=REAL_DYN, obstacles=_BH_ROT, low=_BH_ROT_LOW,
+    movers=[dict(path=[(3.0, -1.5), (1.0, 3.0), _bh_leg2(-1.0, 1.5), _bh_leg2(4.0, 2.2), _bh_leg2(10.0, 2.5),
+                       _bh_leg2(17.0, -1.2), _bh_leg2(24.0, 1.8), _bh_leg2(30.0, 0.5), BH_P2], speed=2.2, r=0.55, delay=0.5)])
+
 SCENARIOS['dense_field'] = dict(
     desc='촘촘한 랜덤 부표밭 (rd:20) - 부표 14개, 가운데 3 x 3 m 에 6개 몰림',
     wps=[(0, 32)], obstacles=random_field(20, True))

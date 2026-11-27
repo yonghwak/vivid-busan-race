@@ -113,6 +113,7 @@ OVT_LOOK = 3.0             # 추월 차선 조준 앞 거리
 OVT_FREE = 2.5             # 추월 방향으로 이만큼 뚫려 있어야 직접 조종 (아니면 엔진)
 FOLLOW_GAP = 2.5           # 못 앞지르면 이 간격 유지하며 따라감 (부딪히지 않게)
 FOLLOW_LAT = 1.4           # 상대 배가 내 진행선에서 옆으로 이 안일 때만 따라가기 감속 (선체 반폭 0.55+0.3 + 여유)
+OPP_V_SEC = 3.0            # 상대 배 속도는 최근 이 시간 최대값으로 봄 (가려졌다 새 트랙으로 잡혀 속도 0 으로 보이는 것 방지)
 OVT_PASS = 3.0             # 상대 배 앞으로 이만큼 더 지나야 복귀 시작
 OVT_BEHIND = 1.0
 OVT_AHEAD_MAX = 15.0       # 이 거리 안의 배만
@@ -214,6 +215,7 @@ def make_race_brain(ns):
             self.overshoots = 0            # 점을 지나쳐서 다시 돌아간 횟수
             self.reapp = False             # 지나친 점으로 돌아가려고 저속으로 돌려 세우는 중
             self.want_fwd = 0.0            # 범퍼가 막기 전 전진 명령 (걸림 판정용)
+            self.opp_v = []                # (시각, 상대 배 진행 속도) 최근 OPP_V_SEC
             global INSTANCE
             INSTANCE = self
 
@@ -437,7 +439,7 @@ def make_race_brain(ns):
                 behind = OVT_PASS + 1.0 if (o['mode'] == 'PASS' and o['id'] == tr.id) else OVT_BEHIND
                 if not (-behind < gap < OVT_AHEAD_MAX and abs(xte_t - xte_me) < OVT_LAT + (1.0 if behind > OVT_BEHIND else 0.0)):
                     continue
-                info = dict(id=tr.id, xte=xte_t, al=al_t, v=max(0.0, v_al), gap=gap)
+                info = dict(id=tr.id, xte=xte_t, al=al_t, v=max(0.0, v_al), gap=gap, age=t - tr.first_t)
                 if o['mode'] == 'PASS' and o['id'] == tr.id:
                     lead = info
                 elif gap > 0.0 and (lead is None or (lead['id'] != o['id'] and gap < lead['gap'])):
@@ -464,6 +466,12 @@ def make_race_brain(ns):
                 return
             o['seen'] = t
             self.ovt_ids.add(lead['id'])
+            # 상대 속도 = 최근 OPP_V_SEC 동안 본 최대값. 장애물 사이로 가려졌다 다시 잡히면 새 트랙(속도 0)이라
+            # '멈춘 배'로 보고 최대 출력 추월을 걸어 부표밭에서 들이받음 (북항 사진 배치 + 빠른 상대, 11/28)
+            if lead['age'] >= 1.0:
+                self.opp_v.append((t, lead['v']))
+            self.opp_v = [z for z in self.opp_v if t - z[0] <= OPP_V_SEC]
+            lead['v'] = max([lead['v']] + [z[1] for z in self.opp_v])
             if o['mode'] == 'PASS' and o['id'] == lead['id']:
                 if al_me > lead['al'] + OVT_PASS:
                     self.log(f'{self._tag(t)}추월 완료 #{lead["id"]} (상대 {lead["al"] - al_me:+.1f} m) -> 원래 선으로 복귀')
