@@ -29,6 +29,7 @@ ROOT = os.path.abspath(os.path.join(HERE, '..', '..'))       # 프로젝트 폴�
 sys.path.insert(0, HERE)
 import match as mt  # noqa: E402
 import parse_log  # noqa: E402
+import pull_jetson  # noqa: E402
 
 DIRS = {'video': os.path.join(HERE, 'videos'), 'log': os.path.join(HERE, 'logs'), 'run': os.path.join(HERE, 'runs')}
 SETTINGS = os.path.join(HERE, 'settings.json')
@@ -154,6 +155,7 @@ def run_list():
         out.append({'name': os.path.basename(d), 'finish_t': tl.get('finish_t'), 'last_t': tl.get('last_t'),
                     'go': hms(tl['go_sod']) if 'go_sod' in tl else None,
                     'n_anom': len(an), 'dq': sum(1 for a in an if a['sev'] == 'DQ위험'),
+                    'n_cam': (tl.get('cam') or {}).get('n_found'),          # None = 예전에 만든 판 (다시 만들기 필요)
                     'n_tags': len(load_json(os.path.join(d, 'annotations.json'), [])),
                     'report': os.path.exists(os.path.join(d, 'report.md')),
                     'video': bool(video_of(d)), 'cam': os.path.exists(os.path.join(d, 'cam'))})
@@ -232,7 +234,7 @@ def prepare(name):
     cmd = [sys.executable, os.path.join(HERE, 'extract.py'), d]
     v = video_of(d)
     if v and m.get('go_at') is not None:
-        cmd += ['--video', os.path.join(d, v), '--go-at', str(m['go_at'])]
+        cmd += ['--video', os.path.join(d, v), f'--go-at={m["go_at"]}']          # '=' 로 붙여야 음수(-1.1)도 값으로 읽힘
     if os.path.exists(os.path.join(d, 'cam')):
         cmd += ['--onboard', os.path.join(d, 'cam')]
     if len(cmd) == 3:
@@ -257,6 +259,34 @@ def analyze(name):
     cmd = ['claude', '-p', claude_prompt(name), '--permission-mode', 'acceptEdits',
            '--allowedTools', 'Read', 'Glob', 'Grep', 'Write', 'Edit', 'Bash(python3:*)', 'Bash(ffmpeg:*)', 'Bash(ls:*)']
     return start_job(name, 'analyze', cmd, ROOT, os.path.join(d, 'claude_log.txt')), None
+
+
+# ---------------- Jetson 에서 가져오기 ----------------
+PULL_KEY = ('_jetson', 'pull')
+
+
+def pull_log_path():
+    return os.path.join(DIRS['log'], 'pull_log.txt')
+
+
+def start_pull(host):
+    try:
+        pull_jetson.check_host(host)
+    except SystemExit as ex:
+        return False, str(ex)
+    s = settings()
+    s['jetson'] = host
+    save_json(SETTINGS, s)
+    os.makedirs(DIRS['log'], exist_ok=True)
+    cmd = [sys.executable, os.path.join(HERE, 'pull_jetson.py'), host, '--dest', DIRS['log']]
+    return start_job(*PULL_KEY, cmd, HERE, pull_log_path()), None
+
+
+def pull_status():
+    with LOCK:
+        job = dict(JOBS.get(PULL_KEY, {}))
+    return {'host': settings().get('jetson', ''), 'state': job.get('state'),
+            'log': (read_text(pull_log_path()) or '')[-1500:] if job else ''}
 
 
 # ---------------- HTTP ----------------
@@ -339,6 +369,8 @@ class H(BaseHTTPRequestHandler):
             return self._send(200, inbox())
         if p == '/api/runs':
             return self._send(200, run_list())
+        if p == '/api/pull':
+            return self._send(200, pull_status())
         m = re.match(r'^/api/run/([^/]+)$', p)
         if m:
             info = run_info(unquote(m.group(1)))
@@ -406,6 +438,11 @@ class H(BaseHTTPRequestHandler):
             except (TypeError, ValueError):
                 return self._err('시계 차이는 숫자(초)')
             return self._send(200, {'ok': True})
+        if p == '/api/pull':
+            ok, err = start_pull(str(b.get('host', '')).strip())
+            if err:
+                return self._err(err)
+            return self._send(200, {'ok': ok, 'msg': '시작' if ok else '이미 가져오는 중'})
         if p == '/api/create':
             name, err = create_run(b.get('video'))
             return self._send(200, {'ok': True, 'run': name}) if name else self._err(err)

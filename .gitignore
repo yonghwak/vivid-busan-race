@@ -9,8 +9,8 @@
 __pycache__/
 *.pyc
 .DS_Store
-
 # 주행 리뷰 데이터 (영상·로그는 크고 매번 바뀜 - 레포 밖에서 관리)
 race/review/videos/
 race/review/logs/
 race/review/runs/
+race/review/settings.json

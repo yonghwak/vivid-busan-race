@@ -66,6 +66,11 @@ th{font-size:12px;color:var(--muted);font-weight:600}
 .stage video{width:100%;height:100%;display:block;object-fit:contain}
 .stage .novid{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#aaa;text-align:center;padding:16px}
 .clock{position:absolute;left:12px;top:10px;background:rgba(0,0,0,.6);color:#fff;padding:4px 10px;border-radius:8px;font:600 20px/1.2 ui-monospace,Menlo,monospace}
+.camflash{position:absolute;right:12px;top:10px;background:#e11d48;color:#fff;padding:6px 12px;border-radius:8px;font-weight:700;font-size:18px;box-shadow:0 2px 10px rgba(0,0,0,.4);opacity:0;transform:translateY(-6px);transition:opacity .15s,transform .15s;pointer-events:none;max-width:70%}
+.camflash.on{opacity:1;transform:none}
+.camflash small{display:block;font-weight:500;font-size:13px;opacity:.9}
+.chip.cam{background:#ffe4e6;color:#be123c}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .chip.cam{background:#4c0519;color:#fda4af}}
 .sync{margin-top:10px;padding:10px 12px;border-radius:var(--radius);display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .sync.need{background:rgba(230,150,0,.12);border:1px solid rgba(230,150,0,.45)}
 .sync.done{background:var(--soft);border:1px solid var(--line)}
@@ -125,7 +130,7 @@ kbd{font:11px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-b
 const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmtT = t => (t < 0 ? '−' : '+') + Math.abs(t).toFixed(1) + 's';
-const fmtClock = s => { s = Math.max(0, s); const m = Math.floor(s / 60); return m + ':' + (s - m * 60).toFixed(1).padStart(4, '0'); };
+const fmtClock = s => { const neg = s < 0; s = Math.abs(s); const m = Math.floor(s / 60); return (neg ? '−' : '') + m + ':' + (s - m * 60).toFixed(1).padStart(4, '0'); };
 const api = async (path, opt = {}) => {
   const r = await fetch(path, opt.body !== undefined ? {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(opt.body)} : {});
   const j = await r.json().catch(() => ({ok: false, error: '응답 오류'}));
@@ -135,7 +140,7 @@ const api = async (path, opt = {}) => {
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('on'), 2200); }
 const KIND_KO = {STALL: '멈춤(접촉 의심)', GPS_LOSS: 'GPS 끊김', TURN_SAT: '최대 회전 지속', OSCILLATION: '갈팡질팡', FALSE_START: '부정출발', HEADING_BIAS: '선수각 어긋남',
   GO: '출발', PRE_DONE: '출발 직진 끝', WAYPOINT: '중간점 도달', FINAL: '최종점 도달', FINISH: '완주', STUCK: '걸림 감지', STUCK_END: '걸림 복구 끝',
-  CAUTIOUS: '조심 모드', CAUTIOUS_L2: '조심 2단계', CAUTIOUS_END: '조심 모드 끝', CROSSING: '가로지르는 배', CROSSING_END: '교차 해소', RIVAL: '상대 배', GPS: 'GPS', WARN: '경고', INFO: '정보'};
+  CAM_RED: '🔴 빨간 물체 발견', CAUTIOUS: '조심 모드', CAUTIOUS_L2: '조심 2단계', CAUTIOUS_END: '조심 모드 끝', CROSSING: '가로지르는 배', CROSSING_END: '교차 해소', RIVAL: '상대 배', GPS: 'GPS', WARN: '경고', INFO: '정보'};
 const SEV_CLS = {'DQ위험': 'bad', '높음': 'warn', '중간': ''};
 
 // ---------------- 라우팅 ----------------
@@ -168,6 +173,7 @@ async function viewList() {
       <div class="row">
         ${r.dq ? `<span class="chip bad">실격 위험 ${r.dq}</span>` : ''}
         <span class="chip ${r.n_anom ? 'warn' : 'ok'}">이상 구간 ${r.n_anom}</span>
+        ${r.n_cam != null ? `<span class="chip cam">카메라 빨강 ${r.n_cam}회</span>` : ''}
         ${r.n_tags ? `<span class="chip tag">태그 ${r.n_tags}</span>` : ''}
         <span class="chip ${r.report ? 'ok' : ''}">${r.report ? '리포트 있음' : '리포트 없음'}</span>
         ${r.video ? '' : '<span class="chip">영상 없음</span>'}${r.cam ? '<span class="chip">배 카메라</span>' : ''}
@@ -181,12 +187,21 @@ async function viewAdd() {
   const app = $('#app');
   app.innerHTML = `
     <h2>영상·로그 추가</h2>
+    <div class="panel pad" style="margin-bottom:12px">
+      <div class="row" style="justify-content:space-between;flex-wrap:wrap;gap:8px">
+        <div><h3 style="margin:0">① Jetson에서 로그·배 카메라 가져오기</h3>
+          <div class="muted small">와이파이로 Jetson에 연결돼 있으면 버튼 한 번. 새로 생긴 것만 받아요.</div></div>
+        <div class="row" style="gap:6px"><input id="jhost" placeholder="계정@IP 또는 ssh 별칭" style="width:220px"><button class="btn primary" id="jpull">가져오기</button></div>
+      </div>
+      <pre id="jlog" class="small muted" style="display:none;white-space:pre-wrap;margin:10px 0 0;max-height:180px;overflow:auto"></pre>
+    </div>
+    <div class="muted small" style="margin:0 0 6px">② 폰 영상을 아래에 끌어다 놓기</div>
     <div class="drop" id="drop">
       <b>여기로 파일을 끌어다 놓으세요</b>
       <div class="muted" style="margin:6px 0 12px">폰 영상(mp4·mov) + Jetson 로그(allinone_log_*.csv, allinone_events_*.txt) — 한꺼번에 넣어도 돼요</div>
       <label class="btn">파일 고르기<input type="file" id="pick" multiple hidden accept=".mp4,.mov,.m4v,.csv,.txt"></label>
       <div class="muted small" style="margin-top:10px">카톡으로 받은 영상은 촬영 시각이 지워져서 자동 매칭이 안 돼요. 에어드롭·원본 파일로 넣어 주세요.<br>
-      배 카메라 사진(race_cam 폴더)은 용량이 커서 scp로 <code>race/review/logs/</code>에 직접 복사해 주세요.</div>
+      배 카메라 사진은 위 ① 가져오기로 받아요 (끌어다 놓기는 영상·로그만).</div>
     </div>
     <div id="uploads" class="list" style="margin-top:10px"></div>
     <div class="grid2" style="margin-top:16px">
@@ -210,7 +225,27 @@ async function viewAdd() {
   $('#pick').onchange = ev => uploadAll([...ev.target.files]);
   $('#refresh').onclick = loadInbox;
   $('#saveoff').onclick = async () => { try { await api('/api/settings', {body: {offset: parseFloat($('#offset').value || '0')}}); toast('시계 차이 적용'); loadInbox(); } catch (e) { toast(e.message); } };
+  $('#jpull').onclick = async () => {
+    const host = $('#jhost').value.trim();
+    if (!host) { toast('Jetson 주소를 넣어 주세요 (예: nvidia@192.168.0.10)'); return; }
+    try { await api('/api/pull', {body: {host}}); pollPull(); } catch (e) { toast(e.message); }
+  };
+  api('/api/pull').then(s => { if (s.host) $('#jhost').value = s.host; if (s.state === 'running') pollPull(); }).catch(() => {});
   loadInbox();
+}
+
+async function pollPull() {
+  const btn = $('#jpull'), out = $('#jlog');
+  if (!btn) return;
+  btn.disabled = true; btn.textContent = '가져오는 중…';
+  out.style.display = 'block';
+  let s;
+  try { s = await api('/api/pull'); } catch (e) { s = {state: 'error', log: e.message}; }
+  out.textContent = s.log || '접속 중…';
+  out.style.color = s.state === 'error' ? 'var(--bad)' : '';
+  if (s.state === 'running') { setTimeout(pollPull, 1000); return; }
+  btn.disabled = false; btn.textContent = '가져오기';
+  if (s.state === 'done') { toast('가져오기 완료'); loadInbox(); }
 }
 
 function uploadAll(files) {
@@ -274,16 +309,18 @@ async function viewRun(name) {
   const media = p => `/media/${encodeURIComponent(name)}/${p.split('/').map(encodeURIComponent).join('/')}`;
   const anom = tl.anomalies || [], evs = tl.events || [];
   const dq = anom.filter(a => a.sev === 'DQ위험').length;
+  const camEv = evs.filter(e => e.kind === 'CAM_RED'), camInfo = tl.cam || null;
+  const camText = e => e.msg.split(']').pop().replace(/->.*$/, '').trim();       // '카메라 빨간 물체 발견 #2 (2.4 m, +12도)'
 
   app.innerHTML = `
     <div class="runhead">
       <a href="#/" class="btn">← 목록</a><h2>${esc(name)}</h2>
       ${tl.finish_t != null ? `<span class="chip ok">완주 ${tl.finish_t.toFixed(1)}초 · 남은 ${(300 - tl.finish_t).toFixed(0)}초</span>` : `<span class="chip bad">미완주 (${(tl.last_t || 0).toFixed(0)}초까지 기록)</span>`}
-      ${dq ? `<span class="chip bad">실격 위험 ${dq}</span>` : ''}<span class="chip warn">이상 구간 ${anom.length}</span><span class="chip tag" id="tagcount">태그 ${tags.length}</span>
+      ${dq ? `<span class="chip bad">실격 위험 ${dq}</span>` : ''}<span class="chip warn">이상 구간 ${anom.length}</span>${camInfo ? `<span class="chip cam" title="race_run 이 카메라로 빨강·주황 물체를 새로 발견한 횟수">카메라 빨강 발견 ${camEv.length}회</span>` : ''}<span class="chip tag" id="tagcount">태그 ${tags.length}</span>
     </div>
     <div class="rungrid">
       <div>
-        <div class="stage">${R.video ? `<video id="vid" src="${media(R.video)}" preload="auto" playsinline></video>` : '<div class="novid">육상 영상 없음 — 로그와 배 카메라로 재생해요</div>'}<div class="clock" id="clock">t +0.0s</div></div>
+        <div class="stage">${R.video ? `<video id="vid" src="${media(R.video)}" preload="auto" playsinline></video>` : '<div class="novid">육상 영상 없음 — 로그와 배 카메라로 재생해요</div>'}<div class="clock" id="clock">t +0.0s</div><div class="camflash" id="camflash"></div></div>
         ${R.video ? `<div class="sync ${R.go_at_confirmed ? 'done' : 'need'}" id="sync"></div>` : ''}
         <div class="ctrl">
           <button class="btn primary" id="play" style="min-width:72px">▶ 재생</button>
@@ -308,6 +345,7 @@ async function viewRun(name) {
             <span class="muted">속도</span><b id="s-spd">-</b>
             <span class="muted">선수각</span><b id="s-hdg">-</b>
             <span class="muted">GPS</span><b id="s-gps">-</b>
+            <span class="muted">카메라 장애물</span><b id="s-cam">-</b>
             <span class="muted">전진 명령</span><div><div class="bar"><i id="s-fwd"></i></div><span class="small muted" id="s-fwdv"></span></div>
             <span class="muted">회전 명령</span><div><div class="bar"><span class="mid"></span><i id="s-turn"></i></div><span class="small muted" id="s-turnv"></span></div>
           </div>
@@ -377,6 +415,9 @@ async function viewRun(name) {
       s += `<line x1="${X(e.t)}" x2="${X(e.t)}" y1="${big ? 18 : 64}" y2="80" stroke="var(--ev)" stroke-width="${big ? 2 : 1}"><title>${esc(fmtT(e.t) + ' ' + e.msg)}</title></line>`;
       if (e.kind === 'WAYPOINT' || e.kind === 'FINAL') s += `<text x="${X(e.t) + 3}" y="28" font-size="10" fill="var(--ev)">${e.kind === 'FINAL' ? '최종' : '중간'}</text>`;
     }
+    // 카메라: 장애물 보인 구간(얇은 빨간 띠) + 빨간 물체 발견(빨간 세로선 + 점)
+    for (const [a, b] of (camInfo && camInfo.spans) || []) s += `<rect x="${X(a)}" y="74" width="${Math.max(2, X(b) - X(a))}" height="5" fill="#e11d48" opacity=".45"><title>카메라 장애물 보임 ${fmtT(a)}~${fmtT(b)}</title></rect>`;
+    for (const e of camEv) s += `<line x1="${X(e.t)}" x2="${X(e.t)}" y1="40" y2="80" stroke="#e11d48" stroke-width="2"/><circle cx="${X(e.t)}" cy="40" r="4" fill="#e11d48"><title>${esc(fmtT(e.t) + ' ' + camText(e))}</title></circle>`;
     for (const g of tags) s += `<path d="M${X(g.t) - 5},2 L${X(g.t) + 5},2 L${X(g.t)},12 Z" fill="var(--tag)"><title>${esc(g.code + ' ' + (g.text || ''))}</title></path>`;
     s += `<line x1="${X(t)}" x2="${X(t)}" y1="0" y2="84" stroke="var(--ink)" stroke-width="2"/><circle cx="${X(t)}" cy="84" r="3" fill="var(--ink)"/>`;
     tlSvg.setAttribute('viewBox', `0 0 ${W} ${H}`);
@@ -404,6 +445,7 @@ async function viewRun(name) {
     mapX = {xy, sx, sc};
     let s = `<polyline fill="none" stroke="var(--accent)" stroke-opacity=".55" stroke-width="2" points="${P.map(p => sx(p).join(',')).join(' ')}"/>`;
     Wp.forEach((w, i) => { const [cx, cy] = sx(w); s += `<circle cx="${cx}" cy="${cy}" r="${2 * sc}" fill="none" stroke="var(--ok)" stroke-dasharray="3"/><text x="${cx + 2 * sc + 2}" y="${cy + 4}" font-size="11" fill="var(--ok)">${i === Wp.length - 1 ? '최종' : '중간' + (i + 1)}</text>`; });
+    for (const e of camEv) { const st = stateAt(e.t); if (st && st.lat) { const [cx, cy] = sx(xy(st.lat, st.lon)); s += `<circle cx="${cx}" cy="${cy}" r="4.5" fill="#e11d48" stroke="#fff" stroke-width="1"><title>${esc(fmtT(e.t) + ' ' + camText(e))}</title></circle>`; } }
     for (const a of anom) if (a.kind === 'STALL') { const st = stateAt(a.t0); if (st && st.lat) { const [cx, cy] = sx(xy(st.lat, st.lon)); s += `<circle cx="${cx}" cy="${cy}" r="5" fill="var(--bad)" opacity=".8"><title>멈춤 ${fmtT(a.t0)}</title></circle>`; } }
     s += '<g id="boat"><path d="M0,-8 L5,6 L0,3 L-5,6 Z" fill="var(--ink)"/></g>';
     mapSvg.setAttribute('viewBox', `0 0 ${W} ${H}`);
@@ -426,10 +468,18 @@ async function viewRun(name) {
       tr.style.left = st.turn > 0 ? (50 - k) + '%' : '50%'; tr.style.width = k + '%';     // 양수 = 좌회전
       $('#s-turnv').textContent = Math.abs(st.turn) < 0.02 ? '직진' : (st.turn > 0 ? '왼쪽 ' : '오른쪽 ') + Math.abs(st.turn).toFixed(2);
       $('#s-info').textContent = st.info || '';
+      $('#s-cam').innerHTML = st.cam ? `<span style="color:#e11d48">${st.cam}점 보임</span>` : '<span class="muted">없음</span>';
       if (mapX && st.lat) { const [cx, cy] = mapX.sx(mapX.xy(st.lat, st.lon)); const b = $('#boat'); if (b) b.setAttribute('transform', `translate(${cx},${cy}) rotate(${st.hdg || 0})`); }
     }
     const ci = $('#camimg');
     if (ci) { const c = camAt(t); if (c) { const u = media(c[1]); if (ci.dataset.u !== u) { ci.src = u; ci.dataset.u = u; } $('#camt').textContent = '사진 ' + fmtT(c[0]); ci.style.opacity = 1; } else { ci.style.opacity = .25; $('#camt').textContent = '이 시각 사진 없음'; } }
+    // 빨간 물체 발견 순간부터 2초 동안 영상 위에 배너
+    const cf = $('#camflash');
+    if (cf) {
+      const hit = camEv.filter(e => t >= e.t && t - e.t < 2.0).pop();
+      if (hit) { cf.innerHTML = `🔴 빨간 물체 발견!<small>${esc(camText(hit).replace('카메라 빨간 물체 ', ''))}</small>`; cf.classList.add('on'); }
+      else cf.classList.remove('on');
+    }
     drawTimeline(t);
   }
   let raf = 0;
@@ -447,7 +497,7 @@ async function viewRun(name) {
   $('#play').onclick = toggle;
   document.querySelectorAll('[data-step]').forEach(b => b.onclick = () => { if (vid) vid.pause(); else vclock.playing = false; seekT(getT() + parseFloat(b.dataset.step)); });
   $('#rate').onchange = e => { const r = parseFloat(e.target.value); if (vid) vid.playbackRate = r; vclock.rate = r; };
-  const issues = anom.filter(a => a.kind !== 'HEADING_BIAS').map(a => a.t0).concat(tags.map(g => g.t)).sort((a, b) => a - b);
+  const issues = anom.filter(a => a.kind !== 'HEADING_BIAS').map(a => a.t0).concat(tags.map(g => g.t), camEv.map(e => e.t)).sort((a, b) => a - b);
   $('#nextIss').onclick = () => { const t = getT(); const n = issues.find(v => v - 2 > t + 0.2); if (n != null) seekT(n - 2); else toast('뒤에 더 없음'); };
   $('#prevIss').onclick = () => { const t = getT(); const p = issues.filter(v => v - 2 < t - 0.5).pop(); if (p != null) seekT(p - 2); else toast('앞에 더 없음'); };
   const onKey = e => {
@@ -472,11 +522,16 @@ async function viewRun(name) {
     clearInterval(poll);
     if (k === 'iss') {
       const items = anom.map(a => ({t: a.t0, sort: a.t0, cls: SEV_CLS[a.sev] || '', label: KIND_KO[a.kind] || a.kind, sev: a.sev, text: a.note, range: `${fmtT(a.t0)} ~ ${fmtT(a.t1)}`}))
-        .concat(evs.filter(e => !['INFO', 'CAUTIOUS_END', 'STUCK_END', 'CROSSING_END'].includes(e.kind)).map(e => ({t: e.t, sort: e.t, cls: 'ev', label: KIND_KO[e.kind] || e.kind, text: e.msg})))
+        .concat(evs.filter(e => !['INFO', 'CAUTIOUS_END', 'STUCK_END', 'CROSSING_END'].includes(e.kind)).map(e => ({t: e.t, sort: e.t, cls: e.kind === 'CAM_RED' ? 'cam' : 'ev', label: KIND_KO[e.kind] || e.kind, text: e.kind === 'CAM_RED' ? camText(e) : e.msg})))
         .sort((a, b) => a.sort - b.sort);
-      body.innerHTML = `<div class="muted small" style="margin-bottom:8px">로그로 자동으로 찾은 장면이에요. 누르면 2초 전으로 이동해요. 영상으로 확인하고 맞으면 '태그 달기'로 유형을 붙여 주세요.</div>
+      const camHead = !camInfo ? '' : `<div class="panel pad" style="margin-bottom:10px;border-left:4px solid #e11d48">
+          <b>카메라 빨강·주황 물체 발견 ${camEv.length}회</b>
+          <div class="small muted" style="margin-top:4px">${camEv.length ? camEv.map(e => `${fmtT(e.t)} ${esc(camText(e).replace('카메라 빨간 물체 ', ''))}`).join(' · ')
+            : '이 판에선 race_run 이 카메라 탐지를 한 번도 안 썼어요 (camera_node 꺼짐 / 주황을 빨강으로 못 잡음 / 11/28 전 코드)'}
+          ${camInfo.spans.length ? `<br>로그상 카메라 장애물이 보인 구간 ${camInfo.spans.length}개 (시간축 아래 얇은 빨간 띠)` : ''}</div></div>`;
+      body.innerHTML = camHead + `<div class="muted small" style="margin-bottom:8px">로그로 자동으로 찾은 장면이에요. 누르면 2초 전으로 이동해요. 영상으로 확인하고 맞으면 '태그 달기'로 유형을 붙여 주세요.</div>
         <div class="list">${items.map(i => `<div class="item" data-t="${i.t}"><span class="when">${fmtT(i.t)}</span>
-          <div style="flex:1"><div class="row"><b style="${i.cls === 'ev' ? 'color:var(--ev)' : ''}">${esc(i.label)}</b>${i.sev ? `<span class="chip ${i.cls}">${esc(i.sev)}</span>` : ''}${i.range ? `<span class="muted small">${i.range}</span>` : ''}</div>
+          <div style="flex:1"><div class="row"><b style="${i.cls === 'ev' ? 'color:var(--ev)' : i.cls === 'cam' ? 'color:#e11d48' : ''}">${esc(i.label)}</b>${i.sev ? `<span class="chip ${i.cls}">${esc(i.sev)}</span>` : ''}${i.range ? `<span class="muted small">${i.range}</span>` : ''}</div>
           <div class="small muted">${esc(i.text)}</div></div></div>`).join('') || '<div class="muted">없음</div>'}</div>`;
       body.querySelectorAll('[data-t]').forEach(el => el.onclick = () => { seekT(parseFloat(el.dataset.t) - 2); window.scrollTo({top: 0, behavior: 'smooth'}); });
     } else if (k === 'tag') {

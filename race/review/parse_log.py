@@ -42,6 +42,7 @@ TIME_LIMIT = 300.0      # 5분
 STATE_STEP = 0.2        # timeline.json 'states' 간격 (초)
 
 EVENT_RULES = [         # (정규식, 종류) - 위에서부터 먼저 맞는 것
+    (r'카메라 빨간 물체', 'CAM_RED'),      # race_run: '카메라 빨간 물체 발견 #N (2.4 m, +12도)' (11/28 전은 '감지' 1회만)
     (r'출발 신호', 'GO'),
     (r'\[출발\] 직진 끝', 'PRE_DONE'),
     (r'\[출발\] 웨이포인트 없음', 'GO_REFUSED'),
@@ -90,13 +91,15 @@ def find_inputs(run_dir, csv_path, ev_path):
 def read_csv(path):
     rows = []
     with open(path, newline='', encoding='utf-8', errors='replace') as f:
-        for r in csv.DictReader(f):
+        # 전원이 끊기면 파일 안에 NUL 바이트가 남는다 -> 지우고 읽음
+        for r in csv.DictReader(line.replace('\0', '') for line in f):
             try:
                 rows.append({
                     'sod': sod(r['time']), 'lat': float(r['lat'] or 0), 'lon': float(r['lon'] or 0),
                     'hdg': float(r['heading_deg']) if r['heading_deg'] not in ('', 'nan') else None,
                     'spd': float(r['speed'] or 0), 'fwd': float(r['fwd'] or 0), 'turn': float(r['turn'] or 0),
                     'gps': r.get('gps_ok', '1') == '1', 'info': r.get('info', '') or '',
+                    'cam': int(float(r.get('cam_obstacles') or 0)),   # 그 순간 카메라 장애물 점 수
                 })
             except (KeyError, ValueError, AttributeError):
                 continue           # 깨진 줄 (전원 끊김 등) 은 건너뜀
@@ -287,19 +290,27 @@ def build(run_dir, csv_path=None, ev_path=None):
     states, nxt = [], -10
     for r in rows:
         if r['t'] >= nxt:
-            states.append({k: r[k] for k in ('t', 'lat', 'lon', 'hdg', 'spd', 'fwd', 'turn', 'gps', 'info')})
+            states.append({k: r[k] for k in ('t', 'lat', 'lon', 'hdg', 'spd', 'fwd', 'turn', 'gps', 'info', 'cam')})
             nxt = round(r['t'] + STATE_STEP - 0.05, 2)
+
+    # 카메라: 빨간 물체 발견 이벤트(race_run) + CSV cam_obstacles 가 0 보다 큰 구간
+    end = finish if finish is not None else last_t
+    cam_evs = [e for e in evs if e['kind'] == 'CAM_RED']
+    cam = {'n_found': len(cam_evs),
+           'spans': [(a, b) for a, b in spans([r for r in rows if 0 <= r['t'] <= end], lambda r: r['cam'] > 0, 0.0)],
+           'max_pts': max((r['cam'] for r in rows), default=0)}
 
     tl = {'go_sod': go, 'go_source': go_src, 'csv': os.path.basename(csv_path),
           'events_file': os.path.basename(ev_path) if ev_path else None,
           'finish_t': finish, 'last_t': last_t, 'waypoints': wps,
-          'events': evs, 'anomalies': anomalies, 'states': states}
+          'events': evs, 'anomalies': anomalies, 'states': states, 'cam': cam}
     with open(os.path.join(run_dir, 'timeline.json'), 'w', encoding='utf-8') as f:
         json.dump(tl, f, ensure_ascii=False, indent=1)
 
     colors = {'STALL': '#dc2626', 'GPS_LOSS': '#9333ea', 'TURN_SAT': '#ea580c', 'OSCILLATION': '#ca8a04'}
     marks = [(a['t0'], a['kind'], colors[a['kind']]) for a in anomalies if a['kind'] in colors]
     marks += [(e['t'], e['kind'], '#0f766e') for e in evs if e['kind'] in ('WAYPOINT', 'FINAL', 'STUCK', 'CAUTIOUS')]
+    marks += [(e['t'], 'CAM', '#e11d48') for e in cam_evs]
     has_svg = track_svg(rows, wps, marks, os.path.join(run_dir, 'track.svg'))
 
     hh, mm, ss = int(go // 3600), int(go % 3600 // 60), go % 60
@@ -317,6 +328,14 @@ def build(run_dir, csv_path=None, ev_path=None):
         prev = e['t']
     if not legs:
         L.append('- 도달한 점 없음')
+    L += ['', '## 카메라 빨간 물체 (튜브·벽)', '',
+          f'- 발견 {len(cam_evs)}회' + ('' if cam_evs else
+                                     ' — race_run 이 카메라 탐지를 한 번도 안 씀 (camera_node 꺼짐 / 주황을 빨강으로 못 잡음 / 11/28 전 코드면 1회만 기록)')]
+    for e in cam_evs:
+        L.append(f'- {fmt_t(e["t"])} {e["msg"].split("]")[-1].strip()}')
+    if cam['spans']:
+        L.append(f'- CSV 카메라 장애물 보인 구간 {len(cam["spans"])}개 (최대 {cam["max_pts"]}점): '
+                 + ', '.join(f'{fmt_t(a)}~{fmt_t(b)}' for a, b in cam['spans'][:12]))
     L += ['', '## 로그로 찾은 이상 구간 (영상으로 확인할 곳)', '']
     for a in anomalies:
         L.append(f'- **{a["kind"]}** [{a["sev"]}] {fmt_t(a["t0"])} ~ {fmt_t(a["t1"])}: {a["note"]}')

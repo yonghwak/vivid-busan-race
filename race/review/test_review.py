@@ -65,6 +65,40 @@ def ff(*a):
     subprocess.run(['ffmpeg', '-v', 'error', '-y', *a], check=True)
 
 
+class CamRed(unittest.TestCase):
+    """race_run 의 '카메라 빨간 물체 발견 #N' 을 세고, CSV cam_obstacles 로 카메라가 본 구간을 잡는다"""
+
+    def test_counted_and_spans(self):
+        import csv
+        import parse_log
+        d = tempfile.mkdtemp()
+        try:
+            make_run(d)
+            with open(os.path.join(d, 'allinone_events_1127_140400.txt'), 'a', encoding='utf-8') as f:
+                f.write('14:05:20 [구간 1/2 20초]카메라 빨간 물체 발견 #1 (2.4 m, +12도) -> 가상 장애물로 피함\n')
+                f.write('14:05:31 [구간 2/2 31초]카메라 빨간 물체 발견 #2 (3.1 m, -5도) -> 가상 장애물로 피함\n')
+            p = os.path.join(d, 'allinone_log_1127_140400.csv')
+            with open(p, newline='', encoding='utf-8') as f:
+                rows = list(csv.DictReader(f))
+            for r in rows:
+                if '14:05:20' <= r['time'] < '14:05:22':
+                    r['cam_obstacles'] = '5'
+            with open(p, 'w', newline='', encoding='utf-8') as f:
+                w = csv.DictWriter(f, fieldnames=list(rows[0].keys()))
+                w.writeheader()
+                w.writerows(rows)
+            tl = parse_log.build(d)
+            self.assertEqual(tl['cam']['n_found'], 2)
+            self.assertEqual([e['t'] for e in tl['events'] if e['kind'] == 'CAM_RED'], [20.0, 31.0])
+            self.assertEqual(len(tl['cam']['spans']), 1)
+            self.assertEqual(tl['cam']['max_pts'], 5)
+            self.assertIn('cam', tl['states'][0])
+            with open(os.path.join(d, 'summary.md'), encoding='utf-8') as f:
+                self.assertIn('발견 2회', f.read())
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
+
 @unittest.skipUnless(shutil.which('ffmpeg'), 'ffmpeg 없음')
 class ReviewPipeline(unittest.TestCase):
     @classmethod
@@ -204,11 +238,29 @@ class Match(unittest.TestCase):
         self.assertIn('141400', r['csv'])
         self.assertAlmostEqual(r['go_at'], 2.0, delta=0.2)
 
+    def test_late_recording(self):
+        # 실제 1127 연습: 출발 1.1초 뒤에 녹화 시작 -> 끝기준으로 빠지면 안 됨 (go_at 음수)
+        p = os.path.join(self.d, 'late.mov')
+        ff('-f', 'lavfi', '-i', 'testsrc=size=160x120:rate=1:duration=30', '-metadata',
+           'com.apple.quicktime.creationdate=2026-11-27T14:05:01+0900', '-movflags', 'use_metadata_tags', p)
+        r = self.m.match(p, self.runs, 0.0)
+        self.assertTrue(r['ok'], r)
+        self.assertTrue(r['basis'].endswith('시작기준'), r)
+        self.assertAlmostEqual(r['go_at'], -1.0, delta=0.2)
+
     def test_clock_offset(self):
-        # Jetson 이 폰보다 12초 빠르면, 폰 기준 출발 14:04:48 -> 녹화 시작(14:04:50) 전이라
-        # '시작기준'으로는 안 맞고 '끝기준'(촬영 시각 = 녹화 끝인 폰)으로만 맞음 -> 표시가 나와야 함
+        # Jetson 이 폰보다 12초 빠르면, 폰 기준 출발 14:04:48 -> 녹화 시작(14:04:50) 2초 전
+        # = 출발 뒤에 녹화를 누른 것 -> 시작기준, 영상 -2초
         r = self.m.match(self.v_apple, self.runs, 12.0)
+        self.assertTrue(r['basis'].endswith('시작기준'), r)
+        self.assertAlmostEqual(r['go_at'], -2.0, delta=0.2)
+        # 아이폰인데 출발이 녹화 시작보다 30초 넘게 앞이면 못 찾음
+        self.assertFalse(self.m.match(self.v_apple, self.runs, 45.0)['ok'])
+        # 아이폰이 아닌 폰(creation_time): 녹화 시작 14:14:58 - 10초에 출발로 보이면
+        # 시작기준(-1초 이내)이 안 맞으니 '녹화 끝을 적는 폰'(끝기준)으로 먼저 본다 -> 영상 20초
+        r = self.m.match(self.v_utc, self.runs, 12.0)
         self.assertTrue(r['basis'].endswith('끝기준'), r)
+        self.assertAlmostEqual(r['go_at'], 20.0, delta=0.2)
         # Jetson 이 5초 느리면 폰 기준 14:05:05 -> 영상 15초
         r = self.m.match(self.v_apple, self.runs, -5.0)
         self.assertAlmostEqual(r['go_at'], 15.0, delta=0.2)

@@ -26,6 +26,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 
 EVERY = 4.0             # 전체 흐름 간격 (초)
@@ -123,7 +124,9 @@ class Shore:
         vt = self.go_at + t
         if vt < 0 or vt > self.dur - 0.05:
             return False
-        return run(['ffmpeg', '-v', 'error', '-y', '-ss', f'{vt:.2f}', '-i', self.video,
+        # 아이폰 4K HEVC 는 소프트웨어 디코딩이 느림 -> 맥이면 하드웨어 디코더 (프레임당 2.6초 -> 1.2초)
+        hw = ['-hwaccel', 'videotoolbox'] if sys.platform == 'darwin' else []
+        return run(['ffmpeg', '-v', 'error', '-y', *hw, '-ss', f'{vt:.2f}', '-i', self.video,
                     '-frames:v', '1', '-vf', label_vf(t), '-q:v', '4', out])
 
 

@@ -293,6 +293,10 @@ class ContactGuardTest(unittest.TestCase):
         self.assertTrue(r['done'], r)
         self.assertEqual(r['contact_events'], 0, f'카메라로 본 튜브에 접촉: {r}')
         self.assertTrue(any('카메라 빨간 물체' in l for l in logs), '카메라 탐지를 안 씀')
+        # 주행 리뷰가 셀 수 있게 새 물체마다 '발견 #N' 한 줄 (같은 물체를 매 주기 찍지 않음)
+        found = [l for l in logs if '카메라 빨간 물체 발견 #' in l]
+        self.assertGreaterEqual(len(found), 1)
+        self.assertLessEqual(len(found), 20, f'같은 물체를 반복 기록하는 듯: {len(found)}줄')
 
     def test_overtake_when_feasible_and_win(self):
         """0.7 m/s 로 앞서 가는 배: 계산상 앞지를 수 있음 -> 추월해서 상대보다 먼저 도착."""

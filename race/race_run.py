@@ -36,6 +36,12 @@ CORNER_SLOW_M = 3.0        # 중간점 이 거리 안에서 다음 구간이 크
 CORNER_SLOW_DEG = 45.0     #   (이 각도 이상) 가속 끔 -> 엔진 기본 출력으로 코너 진입
 WP_R = 2.0                 # 중간점 도달 반경(m). 대회 '도달' 판정 기준을 08:30 회의에서 확인하고 맞출 것
 FINAL_R = 1.5              # 최종점 도달 반경(m)
+OVERSHOOT_M = 1.0          # 점을 반경 밖으로 이만큼 지나치면 그 자리에서 점으로 다시 돌아감 (_overshot)
+REAPP_DEG = 35.0           #   다시 돌아갈 때: 점 방향과 선수각 차이가 이보다 크면 먼저 저속으로 돌려 세움
+REAPP_SPD = 0.20           #   그때 전진 출력 (실제 배 회전 반경: 0.70 이면 약 6 m, 0.20 이면 약 2 m)
+TURN_SLOW_SPD = 0.35       # 회전 명령이 최대(MAX_TURN 의 90%)인 동안 전진 상한. 0 = 끔
+                           #   실제 배(11/27 로그)는 명령 1.0 에 2.6 m/s 인데 회전은 0.5 rad/s 뿐 -> 최대로 꺾어도 반경 6~7 m.
+                           #   크게 꺾을 땐 속도를 줄여야 반경이 줄어듦 (실제 배 운동 시뮬 80판 비교, 11/28)
 LINE_PASS_TOL = 1.5        # 중간점을 반경 밖으로 지나쳐도, 구간 끝 수직선을 이 옆 거리 안에서 넘으면 도달로 봄 (되돌아가기 방지)
 PRE_M = 2.0                # 출발 후 판단 없이 직진할 거리 (INS 정렬 + 출발 지점 벗어나기)
 PRE_SPEED = 0.60           # 그때 출력 (올인원 0.35 -> 출발 반응 빠르게)
@@ -126,7 +132,8 @@ CAM_RED_COLORS = ('R', 'O')
 CAM_RED_MIN, CAM_RED_MAX = 0.4, 8.0   # 이 거리(m) 안 탐지만 (ZED 깊이 최소 0.3 m)
 CAM_RED_MEM = 8.0          # 화면에서 사라져도 이 시간 기억
 CAM_RED_STEP = 0.3         # 벽(튜브)을 이 간격 점으로 채움
-CAM_RED_HALF = 0.6         # wall 아닌 빨강 탐지(양 끝 각도 없음)는 가운데에서 좌우 이만큼 튜브로 봄
+CAM_LOG_SEP = 1.5          # 로그용: 이미 기록한 빨간 물체에서 이 거리(m) 밖이면 새 물체로 한 줄 더 (주행엔 영향 없음)
+CAM_RED_HALF = 0.6        # wall 아닌 빨강 탐지(양 끝 각도 없음)는 가운데에서 좌우 이만큼 튜브로 봄
 CAM_FWD = 0.4              # 카메라가 GPS(배 중심)보다 앞에 달린 거리(m) - 실제 배에서 재서 맞출 것
 V_PER_CMD = 1.2           # 전진 명령 1.0 일 때 속도(m/s) 초기 추정 - 주행 중 GPS 속도로 학습함 (KABOAT 실측 0.45 -> 0.73 m/s)
 
@@ -199,8 +206,11 @@ def make_race_brain(ns):
             self.ovt = {'mode': None, 'id': None}
             self.v_per_cmd = V_PER_CMD
             self.cam_red = []              # 카메라가 본 빨간 물체 점 [위도, 경도, 마지막 본 시각]
+            self._cam_objs = []            # 로그에 남긴 빨간 물체 위치 (물체당 한 줄)
             self._cam_t_used = None
             self.psi_hist = []             # (시각, 선수각) 최근 CG_DETECT_SEC - 걸림 판정용
+            self.overshoots = 0            # 점을 지나쳐서 다시 돌아간 횟수
+            self.reapp = False             # 지나친 점으로 돌아가려고 저속으로 돌려 세우는 중
             global INSTANCE
             INSTANCE = self
 
@@ -280,6 +290,35 @@ def make_race_brain(ns):
                 self.log(f'★★★ 완주 {self._elapsed(t):.1f}초' + (f' (제한 {over:.0f}초 초과)' if over > 0 else
                                                                  f' (남은 {-over:.0f}초)') + ' ★★★')
 
+        def _overshot(self, t, s_pt, e_pt):
+            """점을 반경 밖으로 지나쳤으면(구간 끝 + OVERSHOOT_M 넘어감) 지금 자리에서 그 점으로 구간을 다시 잡음.
+            엔진 경로 후보는 '구간 방향 ±75도'라 지나친 점 쪽(뒤)으로는 절대 안 돌아감 -> 안 잡으면 끝없이 멀어짐
+            (실제 배 운동 시뮬 rd:9: 최종점 옆 1.6 m 로 지나친 뒤 117 m 까지 계속 감, 11/28). 실제 배 회전 반경 약 6 m."""
+            xte, along = self._xte(self.lat, self.lon, s_pt, e_pt)
+            if along <= haversine(*s_pt, *e_pt) + OVERSHOOT_M:
+                return False
+            self.log(f'{self._tag(t)}점 {self.leg + 1} 을 옆 {xte:+.1f} m 로 지나침 (반경 밖) -> 지금 자리에서 그 점으로 다시 돌아감')
+            self.leg_start = (self.lat, self.lon)
+            self.pt = {}
+            self.caut = {'since': None, 'last': None, 'along0': None, 'level': 0}
+            self.cg['phase'], self.cg['slow0'] = None, None
+            self.ovt = {'mode': None, 'id': None}
+            self.overshoots += 1
+            self.reapp = True
+            return True
+
+        def _reapp_turn(self, t, e_pt):
+            """지나친 점 쪽으로 저속 선회. 다 돌았으면 None + 지금 자리에서 그 점까지 구간을 새로 잡음."""
+            err = wrap(bearing(self.lat, self.lon, *e_pt) - self.psi)     # + = 점이 오른쪽
+            if abs(err) > math.radians(REAPP_DEG):
+                turn = -math.copysign(ns['MAX_TURN'], err)                # angular.z + = 왼쪽
+                return REAPP_SPD, turn, f'지나친 점 {self.leg + 1} 쪽으로 저속 선회 ({math.degrees(err):+.0f}도 남음)'
+            self.reapp = False
+            self.leg_start = (self.lat, self.lon)
+            self.pt = {}
+            self.log(f'{self._tag(t)}점 {self.leg + 1} 쪽으로 돌아섬 -> 다시 접근')
+            return None
+
         def _reached(self, s_pt, e_pt, final):
             d = haversine(self.lat, self.lon, *e_pt)
             if d <= (FINAL_R if final else WP_R):
@@ -326,6 +365,7 @@ def make_race_brain(ns):
             if t - t_d < 0.5 and self._cam_t_used != t_d:
                 self._cam_t_used = t_d
                 cam_ll = ns['project'](self.lat, self.lon, self.psi, CAM_FWD)
+                k_la, k_lo = 111320.0, 111320.0 * math.cos(math.radians(self.lat))   # 0.25 m 병합 판정은 평면 근사로 (haversine 수천 번/프레임 방지)
                 for d in (getattr(self, 'dets', None) or []):
                     if d.get('color') not in CAM_RED_COLORS and d.get('kind') != 'wall':
                         continue
@@ -342,14 +382,16 @@ def make_race_brain(ns):
                         ang = aL + (aR - aL) * i / n
                         p = ns['project'](*cam_ll, wrap(self.psi - ang), dist)
                         for m in self.cam_red:
-                            if haversine(p[0], p[1], m[0], m[1]) < 0.25:
+                            if ((p[0] - m[0]) * k_la) ** 2 + ((p[1] - m[1]) * k_lo) ** 2 < 0.0625:
                                 m[2] = t
                                 break
                         else:
                             self.cam_red.append([p[0], p[1], t])
-                            if not getattr(self, '_cam_logged', False):
-                                self._cam_logged = True
-                                self.log(f'{self._tag(t)}카메라 빨간 물체 감지 ({dist:.1f} m, '
+                            # 새 물체마다 한 번 기록 (이미 기록한 물체에서 CAM_LOG_SEP 안이면 같은 물체) - 주행 리뷰가 횟수를 셈
+                            objs = self._cam_objs
+                            if all(haversine(p[0], p[1], o[0], o[1]) > CAM_LOG_SEP for o in objs):
+                                objs.append((p[0], p[1]))
+                                self.log(f'{self._tag(t)}카메라 빨간 물체 발견 #{len(objs)} ({dist:.1f} m, '
                                          f'{math.degrees(d.get("angle", 0.0)):+.0f}도) -> 가상 장애물로 피함')
             self.cam_red = [m for m in self.cam_red if t - m[2] < CAM_RED_MEM][-400:]
 
@@ -408,7 +450,8 @@ def make_race_brain(ns):
                             k += 0.3
                         a += 0.5
             cam = [(m[0], m[1]) for m in self.cam_red] if CAM_RED else []
-            vobs = [v for v in self.pt.get('vobs', []) if v not in self._inj]
+            inj = set(self._inj)                               # set: 카메라 점 수백 개 x 가상 장애물 수백 개 리스트 비교가 매 주기 돌던 것
+            vobs = [v for v in self.pt.get('vobs', []) if v not in inj]
             self.pt['vobs'] = vobs + caps + cam
             self._inj = caps + cam
             if lead is None:
@@ -714,6 +757,10 @@ def make_race_brain(ns):
                 else:
                     fwd = RACE_SPEED
                     note = f' | 가속 {RACE_SPEED:.2f}'
+            mt = ns['MAX_TURN']
+            if TURN_SLOW_SPD > 0 and cross != 'BOOST' and abs(turn) >= 0.9 * mt and fwd > TURN_SLOW_SPD:
+                fwd = TURN_SLOW_SPD                            # 최대로 꺾는 중 = 반경이 모자람 -> 속도를 줄여 반경을 줄임
+                note += f' | 크게 꺾는 중 - 감속 {TURN_SLOW_SPD:.2f}'
             # 회전 여유: x*400 + |z|*200 <= 400 이어야 PWM 1900 에서 회전이 안 잘림 (thruster_output 변환식 기준)
             lim = 1.0 - 0.5 * abs(turn)
             if fwd > lim:
@@ -871,6 +918,8 @@ def make_race_brain(ns):
                     self.last_cmd = (0.0, 0.0)
                     return 0.0, 0.0, '완주 - 정지'
                 s_pt, e_pt = self.leg_start, self.wps[self.leg]
+            elif self._overshot(t, s_pt, e_pt):
+                s_pt = self.leg_start
 
             self.psi_hist.append((t, self.psi))
             while self.psi_hist and t - self.psi_hist[0][0] > CG_DETECT_SEC:
@@ -894,8 +943,13 @@ def make_race_brain(ns):
                 saved = (ns['M5_SAFE'], ns['M5_ASTAR_BLOCK'], ns['M5_MEM_SEC'])
                 ns['M5_SAFE'], ns['M5_ASTAR_BLOCK'], ns['M5_MEM_SEC'] = SQUEEZE_SAFE, SQUEEZE_BLOCK, 0.0
             try:
-                fwd, turn, info = self._task_avoid_simple(t, s_pt, e_pt)
-                if TACTICS:
+                r = self._reapp_turn(t, e_pt) if self.reapp else None
+                if r:
+                    fwd, turn, info = r
+                else:
+                    s_pt = self.leg_start
+                    fwd, turn, info = self._task_avoid_simple(t, s_pt, e_pt)
+                if TACTICS and not r:
                     # 조심 모드 중이고 지도 경로가 있으면 엔진 선택 대신 경로를 끝까지 따라감
                     # (엔진은 지금 스캔만 봐서 가려진 부표 쪽을 '뚫렸다'고 보고 다시 덩어리로 들어감 - rd:20, 11/26)
                     if self.caut['since'] is not None and self.caut.get('route') and not info.startswith('끼임'):

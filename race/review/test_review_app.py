@@ -121,6 +121,41 @@ class AppApi(unittest.TestCase):
         s, _, _ = self.req('GET', '/media/..%2Fx/a', raw=True)
         self.assertIn(s, (403, 404))
 
+    def test_pull_local(self):
+        # 가짜 Jetson 홈 -> 로그 + race_cam 복사, 두 번째는 새로 생긴 것만
+        import pull_jetson as pj
+        home = os.path.join(self.d, 'jhome')
+        os.makedirs(home)
+        make_run(home, stamp='1127_150000')
+        cam = os.path.join(home, 'race_cam', '1127_150000')
+        os.makedirs(cam)
+        for i in range(3):
+            with open(os.path.join(cam, f'15050{i}_000.jpg'), 'wb') as f:
+                f.write(b'\xff\xd8jpg')
+        dest = os.path.join(self.d, 'pulled')
+        self.assertEqual(pj.pull(None, dest, home), (1, 1, 3))
+        with open(os.path.join(cam, '150510_000.jpg'), 'wb') as f:
+            f.write(b'\xff\xd8jpg')
+        self.assertEqual(pj.pull(None, dest, home), (1, 1, 4))
+        self.assertTrue(os.path.exists(os.path.join(dest, 'allinone_events_1127_150000.txt')))
+        self.assertIsNotNone(__import__('match').find_cam(dest, 15 * 3600 + 5 * 60, '1127'))
+
+    def test_pull_api(self):
+        for bad in ('-oProxyCommand=x', 'a b', 'x;rm', ''):
+            s, j, _ = self.req('POST', '/api/pull', {'host': bad})
+            self.assertEqual(s, 400, bad)
+        s, j, _ = self.req('POST', '/api/pull', {'host': 'nobody@nohost.invalid'})
+        self.assertEqual(s, 200, j)
+        import time
+        for _ in range(100):
+            s, st, _ = self.req('GET', '/api/pull')
+            if st['state'] != 'running':
+                break
+            time.sleep(0.2)
+        self.assertEqual(st['state'], 'error')
+        self.assertIn('ssh-copy-id', st['log'])
+        self.assertEqual(st['host'], 'nobody@nohost.invalid')                 # 다음에 자동으로 채워짐
+
     def test_index(self):
         s, data, _ = self.req('GET', '/', raw=True)
         self.assertEqual(s, 200)

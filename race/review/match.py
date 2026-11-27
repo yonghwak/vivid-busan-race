@@ -71,9 +71,9 @@ def runs_in(log_dir):
         ev = ev if os.path.exists(ev) else None
         try:
             rows = parse_log.read_csv(csv_path)
-        except SystemExit:
+            go, _ = parse_log.find_go(rows, parse_log.read_events(ev))
+        except (SystemExit, Exception):       # 깨진 로그 하나가 목록 전체를 막지 않게
             continue
-        go, _ = parse_log.find_go(rows, parse_log.read_events(ev))
         if go is None:
             continue               # 출발 안 한 실행 (점검만 하고 끈 것)
         out.append((csv_path, ev, m.group(1) + m.group(2), go))
@@ -82,6 +82,9 @@ def runs_in(log_dir):
 
 def sod_of(d):
     return d.hour * 3600 + d.minute * 60 + d.second + d.microsecond / 1e6
+
+
+LATE_REC = 30.0                # 출발 신호 뒤 이만큼(초) 늦게 녹화 시작해도 같은 판으로 본다
 
 
 def match(video, runs, offset):
@@ -94,19 +97,25 @@ def match(video, runs, offset):
         if day != mmdd:
             continue
         go_phone = go - offset                 # Jetson 시각 -> 폰 시각
-        # 촬영 시각이 '녹화 시작'인 폰이 대부분이지만, '녹화 끝'을 적는 폰도 있어서 둘 다 본다
-        for late, v0 in ((False, sod_of(start)), (True, sod_of(start) - dur)):
+        v_start, v_end = sod_of(start), sod_of(start) - dur
+        # (순위, 녹화 시작 시각, 허용 하한). 아이폰(apple 태그)은 항상 '녹화 시작'을 적는다.
+        # 다른 폰은 '녹화 끝'을 적기도 해서 끝기준도 본다. 출발 뒤에 녹화를 누르는 일(go_at < 0)도 흔하다.
+        if src == 'apple':
+            tries = ((0, v_start, -LATE_REC),)
+        else:
+            tries = ((0, v_start, -1.0), (1, v_end, -1.0), (2, v_start, -LATE_REC))
+        for rank, v0, lo in tries:
             go_at = go_phone - v0
-            if -1.0 <= go_at <= dur:
-                cands.append((late, abs(go_at - dur / 2), csv_path, ev, go, round(go_at, 1)))
+            if lo <= go_at <= dur:
+                cands.append((rank, abs(go_at - dur / 2), csv_path, ev, go, round(go_at, 1)))
                 break
     if not cands:
         return {'video': video, 'ok': False,
                 'why': f'촬영 {start:%m/%d %H:%M:%S} ~ +{dur:.0f}초 안에 출발한 로그 없음 (시계 차이면 --offset)'}
     cands.sort()
-    late, _, csv_path, ev, go, go_at = cands[0]
+    rank, _, csv_path, ev, go, go_at = cands[0]
     return {'video': video, 'ok': True, 'csv': csv_path, 'events': ev, 'go_sod': go, 'go_at': go_at,
-            'basis': f'{src}/{"끝기준" if late else "시작기준"}', 'video_start': start.strftime('%H:%M:%S'),
+            'basis': f'{src}/{"끝기준" if rank == 1 else "시작기준"}', 'video_start': start.strftime('%H:%M:%S'),
             'dur': round(dur, 1), 'others': len(cands) - 1}
 
 
