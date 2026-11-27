@@ -100,7 +100,7 @@ def snapshot():
         'tracks': tracks, 'inj': inj, 'mode': ' · '.join(mode) or '일반 주행',
         'boat': {'x': s.x, 'y': s.y, 'psi': s.psi, 'v': s.v},
         'hull': sc.HULL, 'trail': trail, 'scan': pts,
-        'obstacles': s.obs, 'walls': s.walls, 'movers': [(m.x, m.y, m.r) for m in s.movers],
+        'obstacles': s.obs + s.low_circ, 'walls': s.walls, 'movers': [(m.x, m.y, m.r) for m in s.movers],
         'wps': [(0.0, 0.0)] + s.wps_xy, 'leg': b.leg,
         'fwd': last[1], 'turn': last[2], 'info': last[6],
         'elapsed': (s.t - b.t_go) if b.t_go else 0.0,

@@ -71,13 +71,18 @@ class Mover:
 
 class Sim:
     def __init__(self, wps_xy, obstacles=(), walls=(), movers=(), x=0.0, y=0.0, psi=0.0, log=None,
-                 noise=True, seed=1):
+                 noise=True, seed=1, low=(), cam=True):
         import random
         self.rnd = random.Random(seed)
         self.noise = noise                  # GPS 위치 σ 3 cm, 선수각 σ 0.3°, 속도 σ 0.02 m/s (추적기 가짜 속도 시험용)
         self.min_clear_mover = 99.0
         self.x, self.y, self.psi, self.v = x, y, psi, 0.0
         self.obs = list(obstacles)          # [(x, y, 반경)]
+        # 물에 납작하게 뜬 주황 튜브 [(x1, y1, x2, y2)]: 부딪히지만 라이다엔 안 보임 (스캔 높이 아래), 카메라엔 빨강 '벽'으로 보임
+        # 2026-11-27 연습 16:24: 납작한 튜브만 못 보고 박음, 서 있는 기둥·비스듬히 솟은 튜브는 피함
+        self.low = list(low)
+        self.low_circ = [c for seg in self.low for c in _boom(*seg)]
+        self.cam = cam                      # 배 카메라 (ZED) 모의 - 빨간 물체를 color R / kind wall 로 발행
         self.walls = list(walls)            # [(x1, y1, x2, y2)]
         self.movers = list(movers)
         self.wps_xy = list(wps_xy)
@@ -100,7 +105,37 @@ class Sim:
 
     # ---------- 기하 ----------
     def circles(self):
+        """부딪히는 것 전부 (낮은 튜브 포함)."""
+        return ([(o[0], o[1], o[2]) for o in self.obs] + self.low_circ
+                + [(m.x, m.y, m.r) for m in self.movers])
+
+    def lidar_circles(self):
+        """라이다에 보이는 것 (낮은 튜브 제외)."""
         return [(o[0], o[1], o[2]) for o in self.obs] + [(m.x, m.y, m.r) for m in self.movers]
+
+    CAM_FWD, CAM_HALF_DEG, CAM_MIN, CAM_MAX = 0.4, 50.0, 0.4, 8.0
+
+    def camera(self):
+        """camera/detections 모의: 낮은 튜브마다 화면 안 부분의 양 끝 각도 + 가운데 깊이. 각도 왼쪽 +."""
+        cx, cy = self.x + self.CAM_FWD * math.sin(self.psi), self.y + self.CAM_FWD * math.cos(self.psi)
+        dets = []
+        for seg in self.low:
+            seen = []
+            for ox, oy, r in _boom(*seg):
+                d = math.hypot(ox - cx, oy - cy) - r
+                a = -wrap(math.atan2(ox - cx, oy - cy) - self.psi)
+                if self.CAM_MIN < d < self.CAM_MAX and abs(a) <= math.radians(self.CAM_HALF_DEG):
+                    seen.append((a, d))
+            if len(seen) < 2:
+                continue
+            seen.sort()
+            mid = seen[len(seen) // 2]
+            dist = mid[1] * (1.0 + (self.rnd.gauss(0, 0.03) if self.noise else 0.0))
+            dets.append({'color': 'R', 'kind': 'wall', 'angle': round(mid[0], 4),
+                         'angle_left': round(seen[-1][0], 4), 'angle_right': round(seen[0][0], 4),
+                         'distance': round(dist, 3), 'zone': 'center', 'is_target': False,
+                         'shape': 'blob', 'area': 5000})
+        return dets
 
     def hull_pts(self, x, y, psi):
         return [(x + a * math.sin(psi), y + a * math.cos(psi), r) for a, r in HULL]
@@ -122,7 +157,7 @@ class Sim:
 
     def scan(self):
         lx, ly = self.x + LIDAR_FWD * math.sin(self.psi), self.y + LIDAR_FWD * math.cos(self.psi)
-        circ = self.circles()
+        circ = self.lidar_circles()
         angles, ranges = [], []
         for i in range(360):
             a = math.radians(i - 180)               # 배 기준, 왼쪽 +
@@ -165,6 +200,8 @@ class Sim:
                 self.brain.set_gps(self.t, *to_ll(self.x, self.y), self.psi, abs(self.v))
         self.last_scan = self.scan()
         self.brain.set_scan(self.t, *self.last_scan)
+        if self.cam:
+            self.brain.set_dets(self.t, self.camera())
 
     def tick(self):
         self.sense()
@@ -319,6 +356,18 @@ SCENARIOS['venue_duel'] = dict(
     movers=[dict(path=[(2.0, 1), (2.0, 8), (2.2, 12), (-0.2, 15.5), (-0.2, 19), (2.2, 22.5), (-0.4, 28.5),
                        (0.0, 40)], speed=0.65, r=0.55)])
 
+# 11/27 16:24 연습 재현: 진행선 바로 옆(왼쪽 앞)에 납작한 튜브. 라이다로는 안 보임
+SCENARIOS['low_tube'] = dict(
+    desc='연습 재현: 진행선 위 물에 납작하게 뜬 주황 튜브 2 m (라이다 X, 카메라만 봄)',
+    wps=[(0, 30)], obstacles=[], low=[(-1.4, 13.0, 0.5, 13.6)])
+# 대회장 추정 배치에서 누운 붐을 전부 '납작한 튜브'로 (라이다엔 세운 원통·공 줄만 보임)
+_VENUE_STAND = [o for o in _VENUE if o[2] != 0.18]
+_VENUE_LOW = [(-4.0, 13.5, -2.0, 13.8), (1.0, 17.0, 2.8, 17.6), (-2.6, 25.5, -0.8, 25.2),
+              (0.6, 27.5, 2.4, 27.5), (-0.4, 30.0, 1.4, 30.3)]
+SCENARIOS['venue_low'] = dict(
+    desc='북항 추정 배치, 누운 붐 = 라이다에 안 보이는 납작한 튜브 (카메라만 봄)',
+    wps=[(0, 18), (0, 38)], obstacles=_VENUE_STAND, low=_VENUE_LOW)
+
 SCENARIOS['dense_field'] = dict(
     desc='촘촘한 랜덤 부표밭 (rd:20) - 부표 14개, 가운데 3 x 3 m 에 6개 몰림',
     wps=[(0, 32)], obstacles=random_field(20, True))
@@ -328,7 +377,7 @@ def make_sim(name, log=None, seed=1):
     sc = SCENARIOS[name]
     movers = [Mover(**m) for m in sc.get('movers', [])]
     return Sim(sc['wps'], obstacles=sc.get('obstacles', ()), walls=sc.get('walls', ()), movers=movers, log=log,
-               seed=seed)
+               seed=seed, low=sc.get('low', ()))
 
 
 if __name__ == '__main__':

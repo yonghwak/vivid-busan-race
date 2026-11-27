@@ -117,6 +117,17 @@ YIELD_SPD = 0.15
 # (4) 범퍼: 정면(±30도) 0.7 m 안에 뭐가 있으면 엔진이 뭐라 하든 전진 0 (회전만). 엔진 '경계 복귀'가 부표로 밀고 들어가던 것 방지 (11/26)
 BUMPER_R = 0.7
 BUMPER_DEG = 30.0
+# (5) 카메라 빨간 물체 -> 가상 장애물 (11/27 16:24 연습: 물에 납작하게 뜬 주황 튜브를 라이다가 스캔 높이 아래라 못 보고
+#     전진 0.70 그대로 박음. 서 있는 기둥·비스듬히 솟은 튜브는 라이다로 피함. 카메라(ZED)는 튜브를 잘 봄)
+#     camera/detections 의 빨강(R) 또는 kind=wall 중 ZED 깊이(distance)가 있는 것만 씀. GPS 좌표로 CAM_RED_MEM 초 기억
+#     -> 화면에서 벗어나 옆으로 스칠 때도 피함. 비 올 때 오탐이 문제였던 건 색 전부를 썼을 때 (AVOID_LIDAR_ONLY 근거) - 여긴 빨강만
+CAM_RED = True             # 끄기: --no-cam
+CAM_RED_COLORS = ('R', 'O')
+CAM_RED_MIN, CAM_RED_MAX = 0.4, 8.0   # 이 거리(m) 안 탐지만 (ZED 깊이 최소 0.3 m)
+CAM_RED_MEM = 8.0          # 화면에서 사라져도 이 시간 기억
+CAM_RED_STEP = 0.3         # 벽(튜브)을 이 간격 점으로 채움
+CAM_RED_HALF = 0.6         # wall 아닌 빨강 탐지(양 끝 각도 없음)는 가운데에서 좌우 이만큼 튜브로 봄
+CAM_FWD = 0.4              # 카메라가 GPS(배 중심)보다 앞에 달린 거리(m) - 실제 배에서 재서 맞출 것
 V_PER_CMD = 1.2           # 전진 명령 1.0 일 때 속도(m/s) 초기 추정 - 주행 중 GPS 속도로 학습함 (KABOAT 실측 0.45 -> 0.73 m/s)
 
 INSTANCE = None            # 엔터 입력 스레드가 찾을 RaceBrain
@@ -187,6 +198,8 @@ def make_race_brain(ns):
             self.ovt_ids = set()
             self.ovt = {'mode': None, 'id': None}
             self.v_per_cmd = V_PER_CMD
+            self.cam_red = []              # 카메라가 본 빨간 물체 점 [위도, 경도, 마지막 본 시각]
+            self._cam_t_used = None
             self.psi_hist = []             # (시각, 선수각) 최근 CG_DETECT_SEC - 걸림 판정용
             global INSTANCE
             INSTANCE = self
@@ -301,7 +314,63 @@ def make_race_brain(ns):
             spd = getattr(self, 'spd', 0.0)
             if self.last_cmd[0] >= 0.4 and abs(self.last_cmd[1]) < 0.15 and spd > 0.2:
                 self.v_per_cmd += 0.03 * (spd / self.last_cmd[0] - self.v_per_cmd)   # 명령->속도 비율 학습
+            self._cam_red_update(t)
             self._ovt_decide(t, s_pt, e_pt)
+
+        # ---------- 카메라 빨간 물체 ----------
+        def _cam_red_update(self, t):
+            """camera/detections 의 빨간 물체(튜브·벽)를 GPS 좌표 점으로 기억 (CAM_RED_MEM 초)."""
+            if not CAM_RED or self.lat is None or self.psi is None:
+                return
+            t_d = getattr(self, 't_dets', -1e9)
+            if t - t_d < 0.5 and self._cam_t_used != t_d:
+                self._cam_t_used = t_d
+                cam_ll = ns['project'](self.lat, self.lon, self.psi, CAM_FWD)
+                for d in (getattr(self, 'dets', None) or []):
+                    if d.get('color') not in CAM_RED_COLORS and d.get('kind') != 'wall':
+                        continue
+                    dist = d.get('distance')
+                    if not dist or not (CAM_RED_MIN < dist < CAM_RED_MAX):
+                        continue                               # 깊이 없는 탐지는 안 씀 (위치를 모름)
+                    if d.get('kind') == 'wall' and 'angle_left' in d and 'angle_right' in d:
+                        aL, aR = d['angle_left'], d['angle_right']
+                    else:
+                        w = math.atan2(CAM_RED_HALF, dist)
+                        aL, aR = d.get('angle', 0.0) + w, d.get('angle', 0.0) - w
+                    n = max(1, int(dist * abs(wrap(aL - aR)) / CAM_RED_STEP))
+                    for i in range(n + 1):
+                        ang = aL + (aR - aL) * i / n
+                        p = ns['project'](*cam_ll, wrap(self.psi - ang), dist)
+                        for m in self.cam_red:
+                            if haversine(p[0], p[1], m[0], m[1]) < 0.25:
+                                m[2] = t
+                                break
+                        else:
+                            self.cam_red.append([p[0], p[1], t])
+                            if not getattr(self, '_cam_logged', False):
+                                self._cam_logged = True
+                                self.log(f'{self._tag(t)}카메라 빨간 물체 감지 ({dist:.1f} m, '
+                                         f'{math.degrees(d.get("angle", 0.0)):+.0f}도) -> 가상 장애물로 피함')
+            self.cam_red = [m for m in self.cam_red if t - m[2] < CAM_RED_MEM][-400:]
+
+        def _cam_red_pts(self, max_r, half_deg):
+            """카메라 빨간 점 중 배 중심 기준 max_r 안, 정면 ±half_deg 안 [(각 왼쪽+, 거리)]."""
+            out = []
+            for la, lo, _ in self.cam_red:
+                d, b = self._dist_brg((la, lo))
+                a = -wrap(b - self.psi)
+                if d < max_r and abs(a) <= math.radians(half_deg):
+                    out.append((a, d))
+            return out
+
+        def _boats(self):
+            """추적기의 '배' 중 카메라가 빨간 물체로 본 자리(1.2 m 안)는 뺌 - 뜬 튜브가 흔들리며 보였다 안 보였다 해서
+            움직이는 배로 오판 (11/27 16:24 연습 +35초 '추월 #174')."""
+            bs = self.trk.boats()
+            if not bs or not self.cam_red or self.trk.lat0 is None:
+                return bs
+            pts = [self.trk.to_xy(m[0], m[1]) for m in self.cam_red]
+            return [tr for tr in bs if all(math.hypot(tr.x - px, tr.y - py) > 1.2 for px, py in pts)]
 
         def _ovt_decide(self, t, s_pt, e_pt):
             """앞서 가는 배를 앞지를 수 있는지 계산해서 '추월(PASS)' / '따라가기(FOLLOW)' 결정.
@@ -314,7 +383,7 @@ def make_race_brain(ns):
             half = ns['M5_HALF']
             o = self.ovt
             caps, lead = [], None
-            for tr in self.trk.boats():
+            for tr in self._boats():
                 xte_t, al_t = self._xte(*self.trk.to_ll(tr.x, tr.y), s_pt, e_pt)
                 v_al = tr.vx * dx + tr.vy * dy
                 gap = al_t - al_me
@@ -338,9 +407,10 @@ def make_race_brain(ns):
                             caps.append(self._ll_on_line(s_pt, e_pt, a, xte_t + k))
                             k += 0.3
                         a += 0.5
+            cam = [(m[0], m[1]) for m in self.cam_red] if CAM_RED else []
             vobs = [v for v in self.pt.get('vobs', []) if v not in self._inj]
-            self.pt['vobs'] = vobs + caps
-            self._inj = caps
+            self.pt['vobs'] = vobs + caps + cam
+            self._inj = caps + cam
             if lead is None:
                 if o['mode'] and t - o.get('seen', t) > 1.5:
                     self.log(f'{self._tag(t)}추월 대상 #{o["id"]} 안 보임 -> 정상 주행')
@@ -417,7 +487,7 @@ def make_race_brain(ns):
             v_now = (spd * hx, spd * hy)
             v_max = max(spd, self.v_per_cmd * 1.0)
             worst = None
-            for tr in self.trk.boats():
+            for tr in self._boats():
                 if tr.speed < 0.3:
                     continue
                 if (tr.vx * hx + tr.vy * hy) / tr.speed > math.cos(math.radians(45)):
@@ -542,7 +612,7 @@ def make_race_brain(ns):
                     ns['M5_MEM_SEC'] = saved
             # 배로 판정된 물체 자리 + 지나온 자리(꼬리)의 점은 두 지도 모두에서 뺌
             # (움직이던 배의 꼬리가 기억 지도에 '벽'으로 남아 추월 길을 막던 문제, 11/26)
-            boats = self.trk.boats()
+            boats = self._boats()
             if boats:
                 cur, tail = [], []
                 for tr in boats:
@@ -637,7 +707,8 @@ def make_race_brain(ns):
                 fwd = min(fwd, SQUEEZE_SPD)
                 note = ' | 좁은 틈 천천히'
             elif self.caut['level'] == 0 and (fwd >= ns['M5_SPEED'] - 1e-6 and abs(turn) <= BOOST_MAX_TURN
-                    and self._front_clear(BOOST_CLEAR_M, BOOST_HALF_DEG)):
+                    and self._front_clear(BOOST_CLEAR_M, BOOST_HALF_DEG)
+                    and not self._cam_red_pts(BOOST_CLEAR_M + 0.5, BOOST_HALF_DEG)):   # 라이다에 안 보이는 튜브 쪽으로 가속 금지
                 if self._corner_ahead(e_pt):
                     note = ' | 코너 앞 - 가속 안 함'
                 else:
@@ -858,6 +929,8 @@ def make_race_brain(ns):
                     note += f' | 따라가기 #{o["id"]} (간격 {gap:.1f} m, 상대 {o["v"]:.2f} m/s) 전진 {fwd:.2f}'
             if TACTICS and fwd > 0:
                 near = self._front_points(max_r=BUMPER_R, half_deg=BUMPER_DEG, cam=False)
+                # 카메라 빨간 점은 배 중심 기준 거리 -> 뱃머리(약 0.5 m 앞) 기준 범퍼 거리로 맞춤
+                near += [(a, d - 0.5) for a, d in self._cam_red_pts(BUMPER_R + 0.5, BUMPER_DEG)]
                 if near:
                     a, r = min(near, key=lambda z: z[1])
                     fwd = 0.0
@@ -900,7 +973,7 @@ def stdin_go_thread(clock):
 
 
 def main():
-    global RACE_SPEED, WP_R, FINAL_R, PRE_M, PRE_SPEED, GPS_COAST_SEC, CONTACT_GUARD, LIDAR_FWD, TACTICS
+    global RACE_SPEED, WP_R, FINAL_R, PRE_M, PRE_SPEED, GPS_COAST_SEC, CONTACT_GUARD, LIDAR_FWD, TACTICS, CAM_RED
     ap = argparse.ArgumentParser(description='북항 레이스 주행 (회피 엔진 = 올인원 미션5)')
     ap.add_argument('--allinone', default=ALLINONE_PATH)
     ap.add_argument('--wp', default='', help='"위도,경도;위도,경도" - 주면 field_config 대신 사용')
@@ -913,11 +986,13 @@ def main():
     ap.add_argument('--half', type=float, default=0.0, help='통로 반폭(m) = 엔진 M5_HALF. 0 = 올인원 값')
     ap.add_argument('--no-guard', action='store_true', help='접촉 탈출 가드 끄기')
     ap.add_argument('--no-tactics', action='store_true', help='전술 레이어(조심 모드/추월/가로지르기) 끄기')
+    ap.add_argument('--no-cam', action='store_true', help='카메라 빨간 물체(누운 튜브) 회피 끄기')
     ap.add_argument('--lidar-fwd', type=float, default=LIDAR_FWD, help='라이다가 배 중심보다 앞에 달린 거리(m). 0 = 보정 끔')
     ap.add_argument('--mem', type=float, default=MEM_SEC, help='엔진 라이다 점 기억(초). 0 = 끔')
     args, rest = ap.parse_known_args()
     CONTACT_GUARD = not args.no_guard
     TACTICS = not args.no_tactics
+    CAM_RED = not args.no_cam
     LIDAR_FWD = args.lidar_fwd
     sys.argv = [sys.argv[0]] + rest          # --ros-args 이하는 rclpy 로
 

@@ -250,11 +250,11 @@ class ContactGuardTest(unittest.TestCase):
 
     def setUp(self):
         import sim_core
-        self.saved = (rr.CONTACT_GUARD, rr.TACTICS, rr.LIDAR_FWD, sim_core.NS['M5_MEM_SEC'])
+        self.saved = (rr.CONTACT_GUARD, rr.TACTICS, rr.LIDAR_FWD, sim_core.NS['M5_MEM_SEC'], rr.CAM_RED)
 
     def tearDown(self):
         import sim_core
-        rr.CONTACT_GUARD, rr.TACTICS, rr.LIDAR_FWD, sim_core.NS['M5_MEM_SEC'] = self.saved
+        rr.CONTACT_GUARD, rr.TACTICS, rr.LIDAR_FWD, sim_core.NS['M5_MEM_SEC'], rr.CAM_RED = self.saved
 
     def _run(self, name, guard, tactics=True, lidar=None, mem=None, logs=None):
         """lidar/mem = None 이면 레이스 기본값 (현재 보정 0 + 기억 0, 11/26 사용자 결정)."""
@@ -281,6 +281,18 @@ class ContactGuardTest(unittest.TestCase):
     def test_no_push_through_in_narrow_gap(self):
         r = self._run('narrow_gap', True).result()
         self.assertLessEqual(r['contact_events'], 2, f'좁은 틈에서 여러 번 부딪힘 (밀고 가기 남아 있음?): {r}')
+
+    def test_camera_avoids_low_tube_lidar_cannot_see(self):
+        """11/27 연습 재현: 물에 납작하게 뜬 튜브(라이다 X). 카메라 끄면 박고, 켜면 안 박음."""
+        rr.CAM_RED = False
+        r0 = self._run('low_tube', True).result()
+        self.assertGreater(r0['contact_events'], 0, f'카메라 없이도 안 박음 - 시나리오가 재현 못 함: {r0}')
+        rr.CAM_RED = True
+        logs = []
+        r = self._run('low_tube', True, logs=logs).result()
+        self.assertTrue(r['done'], r)
+        self.assertEqual(r['contact_events'], 0, f'카메라로 본 튜브에 접촉: {r}')
+        self.assertTrue(any('카메라 빨간 물체' in l for l in logs), '카메라 탐지를 안 씀')
 
     def test_overtake_when_feasible_and_win(self):
         """0.7 m/s 로 앞서 가는 배: 계산상 앞지를 수 있음 -> 추월해서 상대보다 먼저 도착."""
