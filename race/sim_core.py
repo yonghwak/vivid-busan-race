@@ -114,6 +114,7 @@ class Sim:
         return [(o[0], o[1], o[2]) for o in self.obs] + [(m.x, m.y, m.r) for m in self.movers]
 
     CAM_FWD, CAM_HALF_DEG, CAM_MIN, CAM_MAX = 0.4, 50.0, 0.4, 8.0
+    V_GAIN = 1.0      # 명령 1.0 일 때 속도(m/s). 11/27 실제 배: 명령 0.70 -> 1.83 m/s = 약 2.6 (시험은 1.0 기준)
 
     def camera(self):
         """camera/detections 모의: 낮은 튜브마다 화면 안 부분의 양 끝 각도 + 가운데 깊이. 각도 왼쪽 +."""
@@ -209,7 +210,7 @@ class Sim:
         self.hist.append((self.t, fwd, turn, self.v, self.x, self.y, info))
         for m in self.movers:
             m.step(DT)
-        self.v += (fwd * 1.0 - self.v) * DT / 1.0
+        self.v += (fwd * self.V_GAIN - self.v) * DT / 1.0
         npsi = wrap(self.psi - turn * 1.2 * DT)      # angular.z + = 좌회전 = 방위 감소
         nx = self.x + self.v * math.sin(npsi) * DT
         ny = self.y + self.v * math.cos(npsi) * DT
