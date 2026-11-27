@@ -7,7 +7,8 @@
     python3 mark_wp.py --show     # 저장된 좌표만 출력하고 끝
 
 기록 방법 (둘 다 됨):
-  - 자동: 배가 STOP_SEC(5초) 동안 거의 안 움직이면 그동안 위치를 평균 내서 한 점 저장.
+  - 자동: 배가 움직였다가 STOP_SEC(5초) 동안 거의 안 움직이면 그동안 위치를 평균 내서 한 점 저장.
+          켜는 순간 서 있던 자리는 안 찍음 (한 번 움직여야 자동 저장이 켜짐).
           직전 점과 MIN_GAP_M(3 m) 안이면 같은 자리로 보고 안 저장 (카트로 끌다 잠깐 서는 것 걸러냄).
   - 수동: 엔터 -> 최근 1초 위치 평균을 바로 저장 (거리 제한 없음).
   출발점은 안 찍음 - race_run 은 엔터 친 순간의 배 위치를 출발점으로 씀. 순서대로 중간점..., 마지막이 최종점.
@@ -45,8 +46,27 @@ def load_points():
         for line in open(LOG, encoding='utf-8'):
             parts = line.split()
             if len(parts) >= 4 and parts[0].isdigit():
-                pts.append((float(parts[2]), float(parts[3])))
+                p = (float(parts[2]), float(parts[3]))
+                if pts and dist_m(pts[-1], p) < 0.05:
+                    continue                             # 같은 점이 연달아 두 번 = 기록기 두 개가 동시에 저장한 것
+                pts.append(p)
     return pts
+
+
+LOCK = os.path.expanduser('~/.race_mark_wp.pid')
+
+
+def take_lock():
+    """기록기는 하나만 (두 개 돌면 같은 점이 두 번 저장됨 - 젯슨 11/27)."""
+    if os.path.exists(LOCK):
+        try:
+            pid = int(open(LOCK).read().strip())
+            os.kill(pid, 0)
+            raise SystemExit(f'[오류] 좌표 기록기가 이미 돌고 있음 (pid {pid}). tmux 창을 확인하거나 kill {pid}')
+        except (ValueError, ProcessLookupError, PermissionError):
+            pass
+    with open(LOCK, 'w') as f:
+        f.write(str(os.getpid()))
 
 
 def write_wp(pts):
@@ -72,7 +92,8 @@ class Marker:
         self.pts = pts
         self.log = log
         self.buf = []            # (t, lat, lon, spd) 최근 STOP_SEC + 여유
-        self.stop_saved = False  # 이번 멈춤에서 이미 저장했는지 (다시 움직여야 풀림)
+        self.stop_saved = True   # 이번 멈춤에서 이미 저장했는지 (다시 움직여야 풀림). 처음엔 True:
+                                 # 세워 둔 채로 켜면 그 자리(카트 주차 자리)가 1번 점으로 찍히던 문제 (젯슨 11/27)
         self.status = '?'
         self.lock = threading.Lock()
 
@@ -137,6 +158,7 @@ def main():
         show(pts)
         return
 
+    take_lock()
     import rclpy
     from rclpy.qos import qos_profile_sensor_data
     from smc_3000_msgs.msg import DrpvaA
@@ -158,7 +180,8 @@ def main():
             pass
     threading.Thread(target=keys, daemon=True).start()
 
-    print(f'좌표 기록 시작 - 멈추면 {STOP_SEC:.0f}초 뒤 자동 저장, 엔터 = 바로 저장. 지금까지 {len(pts)}개. Ctrl+C 끝', flush=True)
+    print(f'좌표 기록 시작 - 움직였다가 멈추면 {STOP_SEC:.0f}초 뒤 자동 저장 (지금 서 있는 자리는 안 찍음), '
+          f'엔터 = 바로 저장. 지금까지 {len(pts)}개. Ctrl+C 끝', flush=True)
     last = 0.0
     try:
         while rclpy.ok():
@@ -172,6 +195,11 @@ def main():
                 print(f'  [상태] GPS/INS {st} | {pos} | 저장 {len(mk.pts)}개', flush=True)
     except KeyboardInterrupt:
         pass
+    finally:
+        try:
+            os.remove(LOCK)
+        except OSError:
+            pass
     print()
     show(mk.pts)
 
