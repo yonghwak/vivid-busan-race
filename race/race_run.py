@@ -142,7 +142,14 @@ def parse_wp(text):
     for part in text.split(';'):
         part = part.strip()
         if part:
-            la, lo = (float(x) for x in part.split(','))
+            try:
+                la, lo = (float(x) for x in part.split(','))
+            except ValueError:
+                raise SystemExit(f'[오류] 좌표 형식이 이상함: "{part}"  -> "위도,경도;위도,경도" 숫자로 '
+                                 f'(예: --wp "35.1125990,129.0497511;35.1127000,129.0499000"). '
+                                 f'mark_wp.py 로 찍었으면 --wp "$(cat ~/race_wps_wp.txt)"')
+            if not (-90 <= la <= 90 and -180 <= lo <= 180) or (la == 0.0 and lo == 0.0):
+                raise SystemExit(f'[오류] 좌표 값이 이상함: {la}, {lo} (위도,경도 순서인지 / 0,0 아닌지 확인)')
             out.append((la, lo))
     return out
 
