@@ -146,6 +146,8 @@ def main():
     ap.add_argument('--reset', action='store_true', help='이전 기록 백업하고 새로 시작')
     ap.add_argument('--show', action='store_true', help='저장된 좌표 출력 (+ --wp 파일 다시 만들기)')
     args = ap.parse_args()
+    if not args.show:
+        take_lock()                                      # 기록기 이미 돌면 여기서 멈춤 - --reset 이 남의 기록을 옮겨버리기 전에 (11/27)
     if args.reset:
         for p in (LOG, WP):
             if os.path.exists(p):
@@ -158,7 +160,6 @@ def main():
         show(pts)
         return
 
-    take_lock()
     import rclpy
     from rclpy.qos import qos_profile_sensor_data
     from smc_3000_msgs.msg import DrpvaA
