@@ -62,8 +62,11 @@ def take_lock():
         try:
             pid = int(open(LOCK).read().strip())
             os.kill(pid, 0)
+            cmd = open(f'/proc/{pid}/cmdline', 'rb').read() if os.path.exists(f'/proc/{pid}/cmdline') else b'mark_wp'
+            if b'mark_wp' not in cmd:
+                raise ProcessLookupError                 # 재부팅 뒤 같은 번호를 다른 프로그램이 쓰는 경우 = 남은 표시일 뿐
             raise SystemExit(f'[오류] 좌표 기록기가 이미 돌고 있음 (pid {pid}). tmux 창을 확인하거나 kill {pid}')
-        except (ValueError, ProcessLookupError, PermissionError):
+        except (ValueError, ProcessLookupError, PermissionError, OSError):
             pass
     with open(LOCK, 'w') as f:
         f.write(str(os.getpid()))
