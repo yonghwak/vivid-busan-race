@@ -15,7 +15,7 @@
 
 실행 (장비 노드 + thruster_output 은 따로 켠다. 올인원은 켜지 말 것 - /cmd_final 충돌):
     python3 race_run.py                       # 엔터 치면 출발
-    python3 race_run.py --speed 0.85 --half 3.0 --ros-args -p scan_min_range:=0.45
+    python3 race_run.py --half 3.0 --ros-args -p scan_min_range:=0.45   # 가속 켜려면 --speed 0.85 (비추천)
   출발: 터미널에서 엔터. 그 전에는 출력 0 (부정출발 방지).
 """
 import argparse
@@ -28,7 +28,8 @@ import threading
 ALLINONE_PATH = os.environ.get('RACE_ALLINONE', '~/kaboat_all_in_one.py')
 
 # ======================= 레이스 주행 설정 (회피 엔진 상수는 올인원 쪽) =======================
-RACE_SPEED = 0.85          # 앞이 멀리 뚫린 직선에서 올릴 출력 (올인원 최대 M5_SPEED 0.70). 2026-11-25 신규, 연습 때 한 단계씩만 올릴 것
+RACE_SPEED = 0.70          # 앞이 멀리 뚫린 직선에서 올릴 출력 (올인원 M5_SPEED 0.70 과 같으면 = 가속 없음). --speed 0.85 로 켬
+                           # 11/28: 0.85 -> 0.70. 실제 배 운동 시뮬 80판: 0.70 = 실격 0 / 최장 접촉 5.0초, 0.85 = 최장 8.8초 / 미완 4
 BOOST_CLEAR_M = 5.0        # 정면 콘 안에 이 거리까지 라이다 점이 없어야 가속
 BOOST_HALF_DEG = 25.0      # 가속 판단 정면 콘 반각
 BOOST_MAX_TURN = 0.20      # 회전 명령이 이보다 크면 가속 안 함 (꺾는 중엔 엔진 출력 그대로)
@@ -39,7 +40,8 @@ FINAL_R = 1.5              # 최종점 도달 반경(m)
 OVERSHOOT_M = 1.0          # 점을 반경 밖으로 이만큼 지나치면 그 자리에서 점으로 다시 돌아감 (_overshot)
 REAPP_DEG = 35.0           #   다시 돌아갈 때: 점 방향과 선수각 차이가 이보다 크면 먼저 저속으로 돌려 세움
 REAPP_SPD = 0.20           #   그때 전진 출력 (실제 배 회전 반경: 0.70 이면 약 6 m, 0.20 이면 약 2 m)
-TURN_SLOW_SPD = 0.35       # 회전 명령이 최대(MAX_TURN 의 90%)인 동안 전진 상한. 0 = 끔
+TURN_SLOW_SPD = 0.35       # 회전 명령이 최대(MAX_TURN 의 90%)이고 실제 속도가 TURN_SLOW_V 넘으면 전진 상한. 0 = 끔
+TURN_SLOW_V = 1.0          #   (m/s) 이보다 느리면 이미 반경이 작아서 안 줄임 (느린 시뮬 기본 운동에서는 안 걸림 -> 기존 시험 그대로)
                            #   실제 배(11/27 로그)는 명령 1.0 에 2.6 m/s 인데 회전은 0.5 rad/s 뿐 -> 최대로 꺾어도 반경 6~7 m.
                            #   크게 꺾을 땐 속도를 줄여야 반경이 줄어듦 (실제 배 운동 시뮬 80판 비교, 11/28)
 LINE_PASS_TOL = 1.5        # 중간점을 반경 밖으로 지나쳐도, 구간 끝 수직선을 이 옆 거리 안에서 넘으면 도달로 봄 (되돌아가기 방지)
@@ -211,6 +213,7 @@ def make_race_brain(ns):
             self.psi_hist = []             # (시각, 선수각) 최근 CG_DETECT_SEC - 걸림 판정용
             self.overshoots = 0            # 점을 지나쳐서 다시 돌아간 횟수
             self.reapp = False             # 지나친 점으로 돌아가려고 저속으로 돌려 세우는 중
+            self.want_fwd = 0.0            # 범퍼가 막기 전 전진 명령 (걸림 판정용)
             global INSTANCE
             INSTANCE = self
 
@@ -494,8 +497,7 @@ def make_race_brain(ns):
                 self.log(f'{self._tag(t)}추월 결정: {why}, {"왼" if side > 0 else "오른"}쪽 차선(옆 {o["lane"]:+.1f} m)으로 최대 출력')
             else:
                 if o['mode'] != 'FOLLOW' or o['id'] != lead['id']:
-                    self.log(f'{self._tag(t)}추월 불가 -> 따라가기: {why}'
-                             + ('' if d_need <= rem else '') + (' (옆 차선 없음)' if d_need <= rem else ''))
+                    self.log(f'{self._tag(t)}추월 불가 -> 따라가기: {why}' + (' (옆 차선 없음)' if d_need <= rem else ''))
                 o.update(lead, mode='FOLLOW')
 
         def _ovt_drive(self, t, s_pt, e_pt):
@@ -758,7 +760,8 @@ def make_race_brain(ns):
                     fwd = RACE_SPEED
                     note = f' | 가속 {RACE_SPEED:.2f}'
             mt = ns['MAX_TURN']
-            if TURN_SLOW_SPD > 0 and cross != 'BOOST' and abs(turn) >= 0.9 * mt and fwd > TURN_SLOW_SPD:
+            if (TURN_SLOW_SPD > 0 and cross != 'BOOST' and getattr(self, 'spd', 0.0) > TURN_SLOW_V
+                    and abs(turn) >= 0.9 * mt and fwd > TURN_SLOW_SPD):
                 fwd = TURN_SLOW_SPD                            # 최대로 꺾는 중 = 반경이 모자람 -> 속도를 줄여 반경을 줄임
                 note += f' | 크게 꺾는 중 - 감속 {TURN_SLOW_SPD:.2f}'
             # 회전 여유: x*400 + |z|*200 <= 400 이어야 PWM 1900 에서 회전이 안 잘림 (thruster_output 변환식 기준)
@@ -819,7 +822,9 @@ def make_race_brain(ns):
             spd = getattr(self, 'spd', 0.0)
             # 걸림 = 움직이라는 명령(전진 >= CG_CMD 또는 회전 >= 0.3)인데 배가 가지도(GPS 속도) 돌지도(INS 선수각) 않음.
             # 제자리 회전 중 부표에 걸린 경우까지 잡음 (2026-11-26 시뮬: 조심 모드 회전 중 12초 접촉)
-            asked = self.last_cmd[0] >= CG_CMD or abs(self.last_cmd[1]) >= 0.3
+            # 범퍼가 전진을 0 으로 막은 것도 '움직이라는 명령'으로 봄 (엔진/조심 모드는 앞으로 가려는데 부표에 붙어 범퍼만 걸린 채
+            # 회전 명령 0.27/0.40 을 오가면 걸림 타이머가 매번 초기화돼 74.6초 접촉 - 실제 배 운동 시뮬 dense_field, 11/28)
+            asked = max(self.last_cmd[0], self.want_fwd) >= CG_CMD or abs(self.last_cmd[1]) >= 0.3
             # '안 돎' = 최근 CG_DETECT_SEC 동안 선수각 '순' 변화가 작음 (좌우로 떨기만 하는 것도 안 도는 것으로 봄)
             ph = self.psi_hist
             net_yaw = abs(wrap(ph[-1][1] - ph[0][1])) if len(ph) > 1 else 0.0
@@ -933,6 +938,7 @@ def make_race_brain(ns):
             cg = self._contact_guard(t, s_pt, e_pt)
             if cg:
                 self.last_cmd = (cg[0], cg[1])
+                self.want_fwd = max(0.0, cg[0])
                 return cg[0], cg[1], self._tag(t) + cg[2]
 
             # ---- 회피 엔진 (올인원 미션5 그대로. 조심 2단계에서만 옆 간격을 잠깐 좁혀서 부름) ----
@@ -981,6 +987,7 @@ def make_race_brain(ns):
                 if fwd > cap:
                     fwd = cap
                     note += f' | 따라가기 #{o["id"]} (간격 {gap:.1f} m, 상대 {o["v"]:.2f} m/s) 전진 {fwd:.2f}'
+            self.want_fwd = fwd
             if TACTICS and fwd > 0:
                 near = self._front_points(max_r=BUMPER_R, half_deg=BUMPER_DEG, cam=False)
                 # 카메라 빨간 점은 배 중심 기준 거리 -> 뱃머리(약 0.5 m 앞) 기준 범퍼 거리로 맞춤

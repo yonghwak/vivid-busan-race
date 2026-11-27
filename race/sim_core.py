@@ -77,6 +77,7 @@ class Sim:
         self.noise = noise                  # GPS 위치 σ 3 cm, 선수각 σ 0.3°, 속도 σ 0.02 m/s (추적기 가짜 속도 시험용)
         self.min_clear_mover = 99.0
         self.x, self.y, self.psi, self.v = x, y, psi, 0.0
+        self.x0, self.y0 = x, y             # 출발 위치 (화면 표시용)
         self.obs = list(obstacles)          # [(x, y, 반경)]
         # 물에 납작하게 뜬 주황 튜브 [(x1, y1, x2, y2)]: 부딪히지만 라이다엔 안 보임 (스캔 높이 아래), 카메라엔 빨강 '벽'으로 보임
         # 2026-11-27 연습 16:24: 납작한 튜브만 못 보고 박음, 서 있는 기둥·비스듬히 솟은 튜브는 피함
@@ -115,6 +116,7 @@ class Sim:
 
     CAM_FWD, CAM_HALF_DEG, CAM_MIN, CAM_MAX = 0.4, 50.0, 0.4, 8.0
     V_GAIN = 1.0      # 명령 1.0 일 때 속도(m/s). 11/27 실제 배: 명령 0.70 -> 1.83 m/s = 약 2.6 (시험은 1.0 기준)
+    YAW_GAIN = 1.2    # 회전 명령 1.0 일 때 회전율(rad/s). 11/27 실제 배 로그: 0.45 -> 0.2~0.28 rad/s = 약 0.5
 
     def camera(self):
         """camera/detections 모의: 낮은 튜브마다 화면 안 부분의 양 끝 각도 + 가운데 깊이. 각도 왼쪽 +."""
@@ -211,7 +213,7 @@ class Sim:
         for m in self.movers:
             m.step(DT)
         self.v += (fwd * self.V_GAIN - self.v) * DT / 1.0
-        npsi = wrap(self.psi - turn * 1.2 * DT)      # angular.z + = 좌회전 = 방위 감소
+        npsi = wrap(self.psi - turn * self.YAW_GAIN * DT)      # angular.z + = 좌회전 = 방위 감소
         nx = self.x + self.v * math.sin(npsi) * DT
         ny = self.y + self.v * math.cos(npsi) * DT
         if self.clearance(nx, ny, npsi) < 0:
@@ -369,6 +371,44 @@ SCENARIOS['venue_low'] = dict(
     desc='북항 추정 배치, 누운 붐 = 라이다에 안 보이는 납작한 튜브 (카메라만 봄)',
     wps=[(0, 18), (0, 38)], obstacles=_VENUE_STAND, low=_VENUE_LOW)
 
+# ======================= 북항 실측 코스 (11/27 16:24 연습 로그 기준) =======================
+# 좌표 = 연습 출발 자리(35.112908, 129.048808) 기준 동(x)/북(y) m. 중간점 P1 / 최종점 P2 / 3번 점 P3 은 mark_wp 로 찍은 실제 점.
+# 배 운동 = 실제 배 로그 값 (명령 1.0 -> 2.6 m/s, 회전 1.0 -> 0.5 rad/s). 실제 배는 시뮬 기본보다 2.6배 빠르고 2.4배 덜 돎
+# -> 회전 반경이 약 6배 (최대 회전으로도 반경 약 6~7 m). 늦게 본 물체는 못 피함.
+REAL_DYN = (2.6, 0.5)
+BH_START = (0.8, -2.2, math.radians(333.0))            # 출발 자세: 폰툰 앞, 선수 333도 (첫 점 방향 296도와 37도 어긋남)
+BH_P1, BH_P2, BH_P3 = (-27.39, 12.85), (-74.53, 36.26), (0.74, -2.65)
+
+
+def _bh_leg2(along, side):
+    """P1->P2 진행선 기준 (앞 along m, 오른쪽 side m) -> x, y."""
+    L = math.hypot(BH_P2[0] - BH_P1[0], BH_P2[1] - BH_P1[1])
+    ux, uy = (BH_P2[0] - BH_P1[0]) / L, (BH_P2[1] - BH_P1[1]) / L
+    return BH_P1[0] + ux * along - uy * side, BH_P1[1] + uy * along + ux * side
+
+
+# 튜브 A (실측): +27초 접촉. 배 위치·선수각·속도 급감(1.81 -> 1.30)·배 카메라 '왼쪽 앞을 가득' 에서 역산.
+#   진행선 왼쪽 0.4 m 부터 왼쪽으로 2 m, 물에 납작 (라이다 X, 카메라 O)
+_BH_TUBE_A = (*_bh_leg2(10.4, -0.4), *_bh_leg2(10.4, -2.4))
+# 튜브 B (추정): +35초 '추월 #174'(가짜 배, 진행선 오른쪽 약 2.6 m) + +36초 배 카메라 정면 튜브 + +37초 왼쪽 회피
+_BH_TUBE_B = (*_bh_leg2(20.0, 1.2), *_bh_leg2(21.8, 1.6))
+SCENARIOS['bukhang_1127'] = dict(
+    desc='북항 실측: 11/27 연습 재현 (실제 P1·P2, 실제 배 속도·회전, 박았던 납작 튜브 A + 추정 튜브 B)',
+    wps=[BH_P1, BH_P2], start=BH_START, dyn=REAL_DYN, low=[_BH_TUBE_A, _BH_TUBE_B])
+SCENARIOS['bukhang_u'] = dict(
+    desc='북항 실측: P1 -> P2 -> P3 (P2 에서 179도 U턴해 폰툰 쪽으로 복귀), 튜브 A·B, 실제 배 운동',
+    wps=[BH_P1, BH_P2, BH_P3], start=BH_START, dyn=REAL_DYN, low=[_BH_TUBE_A, _BH_TUBE_B])
+# 사진 추정 배치(_VENUE: 노란 공 줄 통로 + 세운 원통 + 누운 붐)를 실제 2구간(P1->P2) 위에 얹음. 붐은 전부 납작(최악)
+_BH_ROT = [(*_bh_leg2(y - 6.0, x), r) for x, y, r in _VENUE_STAND]
+_BH_ROT_LOW = [(*_bh_leg2(y1 - 6.0, x1), *_bh_leg2(y2 - 6.0, x2)) for x1, y1, x2, y2 in _VENUE_LOW]
+SCENARIOS['bukhang_photo'] = dict(
+    desc='북항 실측 코스 + 사진 추정 장애물(공 줄 통로·세운 원통·납작 붐 5개)을 2구간에 배치, 실제 배 운동',
+    wps=[BH_P1, BH_P2], start=BH_START, dyn=REAL_DYN, obstacles=_BH_ROT, low=_BH_ROT_LOW)
+SCENARIOS['bukhang_duel'] = dict(
+    desc='북항 실측 + 토너먼트: 오른쪽 옆 폰툰에서 같이 출발한 상대 배 1.5 m/s 가 같은 코스로 감, 튜브 A·B',
+    wps=[BH_P1, BH_P2], start=BH_START, dyn=REAL_DYN, low=[_BH_TUBE_A, _BH_TUBE_B],
+    movers=[dict(path=[(3.0, -1.5), (1.0, 3.0), BH_P1, _bh_leg2(15.0, 1.5), BH_P2], speed=1.5, r=0.55, delay=0.5)])
+
 SCENARIOS['dense_field'] = dict(
     desc='촘촘한 랜덤 부표밭 (rd:20) - 부표 14개, 가운데 3 x 3 m 에 6개 몰림',
     wps=[(0, 32)], obstacles=random_field(20, True))
@@ -377,8 +417,12 @@ SCENARIOS['dense_field'] = dict(
 def make_sim(name, log=None, seed=1):
     sc = SCENARIOS[name]
     movers = [Mover(**m) for m in sc.get('movers', [])]
-    return Sim(sc['wps'], obstacles=sc.get('obstacles', ()), walls=sc.get('walls', ()), movers=movers, log=log,
-               seed=seed, low=sc.get('low', ()))
+    x, y, psi = sc.get('start', (0.0, 0.0, 0.0))
+    s = Sim(sc['wps'], obstacles=sc.get('obstacles', ()), walls=sc.get('walls', ()), movers=movers, log=log,
+            seed=seed, low=sc.get('low', ()), x=x, y=y, psi=psi)
+    if sc.get('dyn'):
+        s.V_GAIN, s.YAW_GAIN = sc['dyn']      # 실측 코스 = 실제 배 운동
+    return s
 
 
 if __name__ == '__main__':

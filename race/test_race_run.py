@@ -93,6 +93,7 @@ class Sim:
 class RaceRunTest(unittest.TestCase):
     def setUp(self):
         self.saved = {k: getattr(rr, k) for k in ('PRE_M', 'RACE_SPEED', 'GPS_COAST_SEC')}
+        rr.RACE_SPEED = 0.85                      # 가속 로직 시험 (레이스 기본은 0.70 = 가속 없음, 11/28)
 
     def tearDown(self):
         for k, v in self.saved.items():
@@ -268,7 +269,12 @@ class ContactGuardTest(unittest.TestCase):
         return s
 
     def test_engine_alone_reproduces_10s_contact(self):
-        r = self._run('narrow_gap', False, False, lidar=0.0, mem=0.0).result()
+        saved = rr.RACE_SPEED
+        rr.RACE_SPEED = 0.85                      # 시나리오 검증은 가속 켠 원래 조건으로 (기본 0.70 이면 엔진만으로도 덜 박음)
+        try:
+            r = self._run('narrow_gap', False, False, lidar=0.0, mem=0.0).result()
+        finally:
+            rr.RACE_SPEED = saved
         self.assertGreaterEqual(r['contact_max'], 10.0, f'가드 없이도 10초 접촉이 안 나옴 - 시나리오 확인 필요: {r}')
 
     def test_guard_and_tactics_keep_contact_short_and_finish(self):
@@ -334,6 +340,48 @@ class ContactGuardTest(unittest.TestCase):
             self.assertGreaterEqual(r['boat_clear'], 1.0, f'{name}: 상대 배와 1 m 안으로 붙음 {r}')
             r0 = self._run(name, True, False).result()
             self.assertGreater(r['boat_clear'], r0['boat_clear'] + 0.3, f'{name}: 전술이 간격을 넓히지 못함 {r0} -> {r}')
+
+    def _real(self, sim, speed=0.70):
+        """실제 배 운동(명령 1.0 -> 2.6 m/s, 회전 0.5 rad/s, 11/27 로그)으로 --speed 0.70 주행."""
+        import sim_core
+        saved = rr.RACE_SPEED
+        rr.RACE_SPEED = speed
+        try:
+            sim.V_GAIN, sim.YAW_GAIN = sim_core.REAL_DYN
+            sim.go()
+            sim.run(180.0)
+        finally:
+            rr.RACE_SPEED = saved
+        return sim
+
+    def test_missed_point_turns_back(self):
+        """실제 배 운동에서 최종점을 반경 밖으로 지나침 -> 예전엔 끝없이 멀어짐(117 m). 지금은 돌아와서 도달."""
+        import sim_core
+        saved = rr.TURN_SLOW_SPD
+        rr.TURN_SLOW_SPD = 0.0                    # 크게 꺾을 때 감속을 끄면 이 코스는 최종점을 옆 1.6 m 로 지나침 -> 돌아오는 것만 시험
+        try:
+            s = self._real(sim_core.Sim([(0, 32)], obstacles=sim_core.random_field(9, True)))
+        finally:
+            rr.TURN_SLOW_SPD = saved
+        r = s.result()
+        self.assertTrue(r['done'], f'지나친 점으로 못 돌아옴: {r}')
+        self.assertGreaterEqual(s.brain.overshoots, 1, '이 코스는 한 번 지나쳐야 정상 (시나리오 확인)')
+
+    def test_bumper_hold_still_counts_as_stuck(self):
+        """범퍼가 전진을 막은 채 부표에 붙어 있으면 걸림으로 봐야 함 (예전: 74.6초 접촉 = 실격)."""
+        import sim_core
+        r = self._real(sim_core.make_sim('dense_field', seed=1)).result()
+        self.assertLess(r['contact_max'], 8.0, f'범퍼에 막힌 채 오래 접촉: {r}')
+
+    def test_bukhang_practice_tube(self):
+        """북항 실측 코스(11/27 연습 재현, 실제 배 운동): 카메라 끄면 그날처럼 박고, 켜면 안 박음."""
+        rr.CAM_RED = False
+        r0 = self._run('bukhang_1127', True).result()
+        self.assertGreater(r0['contact_events'], 0, f'연습 접촉 재현 안 됨: {r0}')
+        rr.CAM_RED = True
+        r = self._run('bukhang_1127', True).result()
+        self.assertTrue(r['done'], r)
+        self.assertEqual(r['contact_events'], 0, f'카메라 켜고도 튜브 접촉: {r}')
 
     def test_crossing_boat_no_contact(self):
         for name in ('opponent_cross', 'opponent_cross_late'):
