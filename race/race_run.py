@@ -106,8 +106,9 @@ CAUT_RESET_SEC = 3.0
 CAUT_MEM_SEC = 15.0        # 조심 모드 지도: 본 라이다 점을 이만큼 기억 (가려진 부표도 지도에 남음, 11/26)
 CAUT_BLOCKS = (0.55, 0.45, 0.38)   # 지도 A* 막힘 여유 - 넓은 것부터 시도 (엔진 기본 0.55 = 통과 틈 1.1 m)
 CAUT_LOOK = 0.8            # 경로에서 이만큼 앞 점을 조준
-CAUT_LOCK_SEC = 6.0        # (A) 조심 모드 지도 경로가 고른 쪽(왼/오른)을 이 시간 동안 또는
-CAUT_LOCK_M = 3.0          #     이만큼 전진할 때까지 유지 - 새 경로가 반대쪽이면 이전 경로 계속 (11/28 예선 1·2차: -65 -> +56 -> -81도 갈팡질팡)
+CAUT_LOCK_SEC = 0.0        # (A) 조심 모드 지도 경로가 고른 쪽(왼/오른)을 이 시간 동안 또는
+CAUT_LOCK_M = 1.5          #     이만큼 전진할 때까지 유지 - 새 경로가 반대쪽이면 이전 경로 계속 (11/28 예선 1·2차: -65 -> +56 -> -81도 갈팡질팡)
+                           #   기본 끔 (--lock 2 로 켬): 실제 배 운동 시뮬 86판 최장 접촉 끔 5.0초 / 2초 6.3 / 3초 7.9 / 6초 7.2 (11/28)
 # (C) 진척 감시: 남은 거리가 PROG_SEC 동안 PROG_M 넘게 안 줄면 한 단계씩 풀어 줌. 줄면 바로 원래대로
 PROG_SEC = 0.0             #   0 = 끔. 15 로 켜면 시뮬 narrow_gap 접촉 최장 9.5초/4판 중 3판 미완 (11/28) -> 기본 끔
 PROG_M = 2.0
@@ -1235,7 +1236,7 @@ def stdin_go_thread(clock):
 
 
 def main():
-    global RACE_SPEED, WP_R, FINAL_R, PRE_M, PRE_SPEED, GPS_COAST_SEC, CONTACT_GUARD, LIDAR_FWD, TACTICS, CAM_RED, OBS_REC, FINISH_HALF
+    global RACE_SPEED, WP_R, FINAL_R, PRE_M, PRE_SPEED, GPS_COAST_SEC, CONTACT_GUARD, LIDAR_FWD, TACTICS, CAM_RED, OBS_REC, FINISH_HALF, CAUT_LOCK_SEC, CAUT_LOCK_M
     ap = argparse.ArgumentParser(description='북항 레이스 주행 (회피 엔진 = 올인원 미션5)')
     ap.add_argument('--allinone', default=ALLINONE_PATH)
     ap.add_argument('--wp', default='', help='"위도,경도;위도,경도" - 주면 field_config 대신 사용')
@@ -1251,6 +1252,7 @@ def main():
     ap.add_argument('--no-cam', action='store_true', help='카메라 빨간 물체(누운 튜브) 회피 끄기')
     ap.add_argument('--xte-k', type=float, default=0.0, help='통로 중심선으로 끌어당기는 세기 = 엔진 M5_XTE_K (올인원 0.5). 0 = 올인원 값')
     ap.add_argument('--finish-half', type=float, default=FINISH_HALF, help='최종점 도착선 반폭(m). 0 = 반경 판정만')
+    ap.add_argument('--lock', type=float, default=0.0, help='조심 모드 방향 고정 시간(초), 거리는 그 절반 m. 0 = 끔')
     ap.add_argument('--cam-lite', action='store_true', help='카메라: 기억 0.5초, 4 m 안만, 점 반경 0.15 (튜브 밭 대비)')
     ap.add_argument('--lidar-fwd', type=float, default=LIDAR_FWD, help='라이다가 배 중심보다 앞에 달린 거리(m). 0 = 보정 끔')
     ap.add_argument('--mem', type=float, default=MEM_SEC, help='엔진 라이다 점 기억(초). 0 = 끔')
@@ -1263,6 +1265,7 @@ def main():
     if args.cam_lite:
         set_cam_lite()
     FINISH_HALF = args.finish_half
+    CAUT_LOCK_SEC, CAUT_LOCK_M = args.lock, args.lock / 2.0
     LIDAR_FWD = args.lidar_fwd
     sys.argv = [sys.argv[0]] + rest          # --ros-args 이하는 rclpy 로
 
