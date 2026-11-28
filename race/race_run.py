@@ -134,6 +134,9 @@ CAM_RED = True             # 끄기: --no-cam
 CAM_RED_COLORS = ('R', 'O')
 CAM_RED_MIN, CAM_RED_MAX = 0.4, 8.0   # 이 거리(m) 안 탐지만 (ZED 깊이 최소 0.3 m)
 CAM_RED_MEM = 8.0          # 화면에서 사라져도 이 시간 기억
+CAM_VOBS_R = 0.0           # >0 이면 카메라 점이 있을 때 엔진 가상 장애물 반경(M5_VOBS_R 0.4)을 이 값으로 (튜브 지름 약 0.35)
+# --cam-lite (11/28 예선 1차: 튜브 밭에서 카메라 점 60여 개 x 반경 0.4 x 8초 기억 -> 통로 전체가 막혀 95초 제자리 회전)
+CAM_LITE = dict(mem=0.5, rng=4.0, r=0.15)   # 실측 튜브 밭 시뮬 4판: 기억 8초/반경 0.4 = 접촉 6·70초, 이 값 = 접촉 0·52.7초
 CAM_RED_STEP = 0.3         # 벽(튜브)을 이 간격 점으로 채움
 CAM_LOG_SEP = 1.5          # 로그용: 이미 기록한 빨간 물체에서 이 거리(m) 밖이면 새 물체로 한 줄 더 (주행엔 영향 없음)
 CAM_RED_HALF = 0.6        # wall 아닌 빨강 탐지(양 끝 각도 없음)는 가운데에서 좌우 이만큼 튜브로 봄
@@ -953,6 +956,9 @@ def make_race_brain(ns):
             saved = None
             if TACTICS and self.caut['since'] is not None and 'ref' in self.pt:
                 self.pt['ref'] = (t, self.lat, self.lon)       # 조심 모드 중엔 엔진의 '밀며 비키기'를 막음 (걸림은 가드가 처리)
+            vr = ns['M5_VOBS_R']
+            if CAM_VOBS_R > 0 and self.cam_red:
+                ns['M5_VOBS_R'] = CAM_VOBS_R                   # 카메라 튜브 점을 작게 (끼임 자리 가상 장애물도 같이 작아짐)
             if self._squeeze_raw():
                 saved = (ns['M5_SAFE'], ns['M5_ASTAR_BLOCK'], ns['M5_MEM_SEC'])
                 ns['M5_SAFE'], ns['M5_ASTAR_BLOCK'], ns['M5_MEM_SEC'] = SQUEEZE_SAFE, SQUEEZE_BLOCK, 0.0
@@ -979,6 +985,7 @@ def make_race_brain(ns):
                         if r:
                             fwd, turn, info = r
             finally:
+                ns['M5_VOBS_R'] = vr
                 if saved:
                     ns['M5_SAFE'], ns['M5_ASTAR_BLOCK'], ns['M5_MEM_SEC'] = saved
             if TACTICS:
@@ -1028,6 +1035,14 @@ def race_preflight(wps):
     return _pf
 
 
+def set_cam_lite(on=True):
+    global CAM_RED_MEM, CAM_RED_MAX, CAM_VOBS_R
+    if on:
+        CAM_RED_MEM, CAM_RED_MAX, CAM_VOBS_R = CAM_LITE['mem'], CAM_LITE['rng'], CAM_LITE['r']
+    else:
+        CAM_RED_MEM, CAM_RED_MAX, CAM_VOBS_R = 8.0, 8.0, 0.0
+
+
 def stdin_go_thread(clock):
     def run():
         try:
@@ -1056,12 +1071,15 @@ def main():
     ap.add_argument('--no-guard', action='store_true', help='접촉 탈출 가드 끄기')
     ap.add_argument('--no-tactics', action='store_true', help='전술 레이어(조심 모드/추월/가로지르기) 끄기')
     ap.add_argument('--no-cam', action='store_true', help='카메라 빨간 물체(누운 튜브) 회피 끄기')
+    ap.add_argument('--cam-lite', action='store_true', help='카메라: 기억 0.5초, 4 m 안만, 점 반경 0.15 (튜브 밭 대비)')
     ap.add_argument('--lidar-fwd', type=float, default=LIDAR_FWD, help='라이다가 배 중심보다 앞에 달린 거리(m). 0 = 보정 끔')
     ap.add_argument('--mem', type=float, default=MEM_SEC, help='엔진 라이다 점 기억(초). 0 = 끔')
     args, rest = ap.parse_known_args()
     CONTACT_GUARD = not args.no_guard
     TACTICS = not args.no_tactics
     CAM_RED = not args.no_cam
+    if args.cam_lite:
+        set_cam_lite()
     LIDAR_FWD = args.lidar_fwd
     sys.argv = [sys.argv[0]] + rest          # --ros-args 이하는 rclpy 로
 

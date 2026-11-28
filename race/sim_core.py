@@ -381,7 +381,7 @@ BH_P1, BH_P2, BH_P3 = (-27.39, 12.85), (-74.53, 36.26), (0.74, -2.65)
 
 
 def _bh_leg2(along, side):
-    """P1->P2 진행선 기준 (앞 along m, 오른쪽 side m) -> x, y."""
+    """P1->P2 진행선 기준 (앞 along m, 옆 side m: + 가 왼쪽) -> x, y."""
     L = math.hypot(BH_P2[0] - BH_P1[0], BH_P2[1] - BH_P1[1])
     ux, uy = (BH_P2[0] - BH_P1[0]) / L, (BH_P2[1] - BH_P1[1]) / L
     return BH_P1[0] + ux * along - uy * side, BH_P1[1] + uy * along + ux * side
@@ -414,6 +414,22 @@ SCENARIOS['bukhang_photo_fast'] = dict(
     wps=[BH_P1, BH_P2], start=BH_START, dyn=REAL_DYN, obstacles=_BH_ROT, low=_BH_ROT_LOW,
     movers=[dict(path=[(3.0, -1.5), (1.0, 3.0), _bh_leg2(-1.0, 1.5), _bh_leg2(4.0, 2.2), _bh_leg2(10.0, 2.5),
                        _bh_leg2(17.0, -1.2), _bh_leg2(24.0, 1.8), _bh_leg2(30.0, 0.5), BH_P2], speed=2.2, r=0.55, delay=0.5)])
+
+# 11/28 예선 1차 로그(카메라 발견 64개 -> 2 m 안끼리 묶음 25개)로 추정한 실제 튜브 밭. (구간2 앞 m, 오른쪽 + m)
+# 방향은 모름 -> 0.9 m 튜브를 번갈아 진행방향/가로로. 물에 납작 = 라이다 X 가정 (비관적)
+_Q1_TUBES = [(5.5, 0.2), (8.2, 2.3), (6.3, -5.2), (3.0, -0.4), (5.3, -3.0), (8.8, -7.3), (11.1, -0.4), (13.3, 3.3),
+             (9.4, -3.9), (13.1, 0.1), (8.9, 6.0), (14.8, -1.6), (8.2, -0.7), (14.8, 3.2), (12.4, 6.2), (18.3, -1.5),
+             (20.3, -3.4), (23.5, -2.6), (16.9, 2.5), (14.8, 6.0), (17.8, 6.2), (22.7, 1.4), (19.6, 1.4), (21.8, -5.2),
+             (26.2, -3.7)]
+_Q1_LOW = []
+for _k, (_a, _s) in enumerate(_Q1_TUBES):
+    if _k % 2:
+        _Q1_LOW.append((*_bh_leg2(_a - 0.45, -_s), *_bh_leg2(_a + 0.45, -_s)))     # _bh_leg2 의 side 는 왼쪽 +
+    else:
+        _Q1_LOW.append((*_bh_leg2(_a, -_s - 0.45), *_bh_leg2(_a, -_s + 0.45)))
+SCENARIOS['bukhang_q1'] = dict(
+    desc='북항 예선 1차 재현: 로그로 추정한 실제 튜브 밭 25개 (구간2 앞 3~26 m, 통로 전체 폭), 실제 배 운동',
+    wps=[BH_P1, BH_P2], start=BH_START, dyn=REAL_DYN, low=_Q1_LOW)
 
 SCENARIOS['dense_field'] = dict(
     desc='촘촘한 랜덤 부표밭 (rd:20) - 부표 14개, 가운데 3 x 3 m 에 6개 몰림',
