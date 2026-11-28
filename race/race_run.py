@@ -150,6 +150,9 @@ CAM_RED = True             # 끄기: --no-cam
 CAM_RED_COLORS = ('R', 'O')
 CAM_RED_MIN, CAM_RED_MAX = 0.4, 8.0   # 이 거리(m) 안 탐지만 (ZED 깊이 최소 0.3 m)
 CAM_RED_MEM = 8.0          # 화면에서 사라져도 이 시간 기억
+CAM_SLOW_SPD = 0.0         # 카메라 빨간 점을 최근 CAM_SLOW_SEC 안에 봤으면 '튜브 밭 안' -> 전진 상한. 0 = 끔 (--cam-slow 0.5 로 켬)
+                           #   시뮬(옆에서 나타나는 튜브는 재현 안 됨): 0.50 = 튜브 코스 53.7 -> 57.1초, 접촉 1 -> 2 -> 기본 끔 (완주 설정 유지)
+CAM_SLOW_SEC = 3.0         #   (11/28 예선 3차: 옆에서 갑자기 나타난 튜브에 0.70 으로 붙음 - 라이다 X, 카메라는 1.2 m 에서 처음 봄)
 CAM_VOBS_R = 0.0           # >0 이면 카메라 점이 있을 때 엔진 가상 장애물 반경(M5_VOBS_R 0.4)을 이 값으로 (튜브 지름 약 0.35)
 # --cam-lite (11/28 예선 1차: 튜브 밭에서 카메라 점 60여 개 x 반경 0.4 x 8초 기억 -> 통로 전체가 막혀 95초 제자리 회전)
 CAM_LITE = dict(mem=0.5, rng=4.0, r=0.15)   # 실측 튜브 밭 시뮬 4판: 기억 8초/반경 0.4 = 접촉 6·70초, 이 값 = 접촉 0·52.7초
@@ -252,6 +255,7 @@ def make_race_brain(ns):
             self._obs_path = obs_path_for(log)   # allinone_events_<stamp>.txt 옆 allinone_obs_<stamp>.jsonl
             self._cam_objs = []            # 로그에 남긴 빨간 물체 위치 (물체당 한 줄)
             self._cam_t_used = None
+            self.cam_seen_t = -1e9         # 카메라 빨간 물체를 마지막으로 본 시각 (튜브 밭 감속)
             self.psi_hist = []             # (시각, 선수각) 최근 CG_DETECT_SEC - 걸림 판정용
             self.overshoots = 0            # 점을 지나쳐서 다시 돌아간 횟수
             self.reapp = False             # 지나친 점으로 돌아가려고 저속으로 돌려 세우는 중
@@ -428,6 +432,7 @@ def make_race_brain(ns):
                     dist = d.get('distance')
                     if not dist or not (CAM_RED_MIN < dist < CAM_RED_MAX):
                         continue                               # 깊이 없는 탐지는 안 씀 (위치를 모름)
+                    self.cam_seen_t = t
                     if d.get('kind') == 'wall' and 'angle_left' in d and 'angle_right' in d:
                         aL, aR = d['angle_left'], d['angle_right']
                     else:
@@ -877,6 +882,10 @@ def make_race_brain(ns):
                 else:
                     fwd = RACE_SPEED
                     note = f' | 가속 {RACE_SPEED:.2f}'
+            if (CAM_RED and CAM_SLOW_SPD > 0 and t is not None and cross != 'BOOST'
+                    and t - self.cam_seen_t < CAM_SLOW_SEC and fwd > CAM_SLOW_SPD):
+                fwd = CAM_SLOW_SPD                             # 튜브 밭 안: 옆에서 갑자기 나타나는 튜브 대비
+                note += f' | 튜브 밭 - 감속 {CAM_SLOW_SPD:.2f}'
             mt = ns['MAX_TURN']
             if (TURN_SLOW_SPD > 0 and cross != 'BOOST' and getattr(self, 'spd', 0.0) > TURN_SLOW_V
                     and abs(turn) >= 0.9 * mt and fwd > TURN_SLOW_SPD):
@@ -1198,7 +1207,10 @@ def make_race_brain(ns):
     return RaceBrain
 
 
-def race_preflight(wps):
+ns_half = [None]              # 로그용: 실제 쓰는 통로 반폭
+
+
+def race_preflight(wps, opts=''):
     """올인원 preflight 대신 쓰는 레이스 점검 출력 (같은 인자 모양)."""
     def _pf(T, docks, cfg, order, corridor, hold_sec, orbit_r, hd_off_deg, log):
         log('========== 레이스 점검 ==========')
@@ -1209,6 +1221,11 @@ def race_preflight(wps):
         log(f'  가속 {RACE_SPEED:.2f} (정면 ±{BOOST_HALF_DEG:.0f}° {BOOST_CLEAR_M:.0f} m 비었을 때) / '
             f'도달 반경 중간 {WP_R:.1f} m, 최종 {FINAL_R:.1f} m / 출발 직진 {PRE_M:.1f} m @ {PRE_SPEED:.2f}')
         log(f'  GPS 끊김 버티기 {GPS_COAST_SEC:.0f}초 / 출발: 터미널에서 엔터')
+        if opts:
+            log(f'  실행 옵션: {opts}')
+        log(f'  적용값: 출력 {RACE_SPEED:.2f}, 통로 반폭 {ns_half[0]}, 카메라 {"끔" if not CAM_RED else f"기억 {CAM_RED_MEM}초 / {CAM_RED_MAX} m / 반경 {CAM_VOBS_R or 0.4}"}, '
+            f'튜브 밭 감속 {CAM_SLOW_SPD if CAM_SLOW_SPD > 0 else "끔"}, 도착선 {FINISH_HALF if FINISH_HALF > 0 else "끔"}, '
+            f'방향 고정 {CAUT_LOCK_SEC or "끔"}, 진척 감시 {PROG_SEC or "끔"}, 가드 {"켬" if CONTACT_GUARD else "끔"}, 전술 {"켬" if TACTICS else "끔"}')
         log('==================================')
         return []
     return _pf
@@ -1236,7 +1253,7 @@ def stdin_go_thread(clock):
 
 
 def main():
-    global RACE_SPEED, WP_R, FINAL_R, PRE_M, PRE_SPEED, GPS_COAST_SEC, CONTACT_GUARD, LIDAR_FWD, TACTICS, CAM_RED, OBS_REC, FINISH_HALF, CAUT_LOCK_SEC, CAUT_LOCK_M
+    global RACE_SPEED, WP_R, FINAL_R, PRE_M, PRE_SPEED, GPS_COAST_SEC, CONTACT_GUARD, LIDAR_FWD, TACTICS, CAM_RED, OBS_REC, FINISH_HALF, CAUT_LOCK_SEC, CAUT_LOCK_M, CAM_SLOW_SPD
     ap = argparse.ArgumentParser(description='북항 레이스 주행 (회피 엔진 = 올인원 미션5)')
     ap.add_argument('--allinone', default=ALLINONE_PATH)
     ap.add_argument('--wp', default='', help='"위도,경도;위도,경도" - 주면 field_config 대신 사용')
@@ -1253,10 +1270,12 @@ def main():
     ap.add_argument('--xte-k', type=float, default=0.0, help='통로 중심선으로 끌어당기는 세기 = 엔진 M5_XTE_K (올인원 0.5). 0 = 올인원 값')
     ap.add_argument('--finish-half', type=float, default=FINISH_HALF, help='최종점 도착선 반폭(m). 0 = 반경 판정만')
     ap.add_argument('--lock', type=float, default=0.0, help='조심 모드 방향 고정 시간(초), 거리는 그 절반 m. 0 = 끔')
+    ap.add_argument('--cam-slow', type=float, default=CAM_SLOW_SPD, help='카메라 튜브를 최근 3초 안에 봤으면 전진 상한. 0 = 끔')
     ap.add_argument('--cam-lite', action='store_true', help='카메라: 기억 0.5초, 4 m 안만, 점 반경 0.15 (튜브 밭 대비)')
     ap.add_argument('--lidar-fwd', type=float, default=LIDAR_FWD, help='라이다가 배 중심보다 앞에 달린 거리(m). 0 = 보정 끔')
     ap.add_argument('--mem', type=float, default=MEM_SEC, help='엔진 라이다 점 기억(초). 0 = 끔')
     ap.add_argument('--no-obs', action='store_true', help='주행 리뷰용 장애물 스냅샷(allinone_obs_*.jsonl) 기록 끄기')
+    opts_line = ' '.join(sys.argv[1:])
     args, rest = ap.parse_known_args()
     CONTACT_GUARD = not args.no_guard
     TACTICS = not args.no_tactics
@@ -1265,6 +1284,7 @@ def main():
     if args.cam_lite:
         set_cam_lite()
     FINISH_HALF = args.finish_half
+    CAM_SLOW_SPD = args.cam_slow
     CAUT_LOCK_SEC, CAUT_LOCK_M = args.lock, args.lock / 2.0
     LIDAR_FWD = args.lidar_fwd
     sys.argv = [sys.argv[0]] + rest          # --ros-args 이하는 rclpy 로
@@ -1295,7 +1315,8 @@ def main():
 
     ns['Brain'] = brain_factory               # 올인원 main() 이 이걸로 Brain 을 만든다
     ns['TASK_ORDER'] = ['avoid']
-    ns['preflight'] = race_preflight(wps)
+    ns_half[0] = ns['M5_HALF']
+    ns['preflight'] = race_preflight(wps, opts_line or '(없음)')
 
     import time
     stdin_go_thread(time.time)
