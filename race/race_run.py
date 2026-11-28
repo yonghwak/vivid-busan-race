@@ -1244,7 +1244,7 @@ def race_preflight(wps, opts=''):
             log(f'  실행 옵션: {opts}')
         log(f'  적용값: 출력 {RACE_SPEED:.2f}, 통로 반폭 {ns_half[0]}, 카메라 {"끔" if not CAM_RED else f"기억 {CAM_RED_MEM}초 / {CAM_RED_MAX} m / 반경 {CAM_VOBS_R or 0.4}"}, '
             f'튜브 밭 감속 {CAM_SLOW_SPD if CAM_SLOW_SPD > 0 else "끔"}, 도착선 {FINISH_HALF if FINISH_HALF > 0 else "끔"}, '
-            f'방향 고정 {CAUT_LOCK_SEC or "끔"}, 진척 감시 {PROG_SEC or "끔"}, 가드 {"켬" if CONTACT_GUARD else "끔"}, 전술 {"켬" if TACTICS else "끔"}')
+            f'방향 고정 {CAUT_LOCK_SEC or "끔"}, 조심 회전 전진 {CAUT_SPIN_FWD}, 진척 감시 {PROG_SEC or "끔"}, 가드 {"켬" if CONTACT_GUARD else "끔"}, 전술 {"켬" if TACTICS else "끔"}')
         log('==================================')
         return []
     return _pf
@@ -1272,7 +1272,7 @@ def stdin_go_thread(clock):
 
 
 def main():
-    global RACE_SPEED, WP_R, FINAL_R, PRE_M, PRE_SPEED, GPS_COAST_SEC, CONTACT_GUARD, LIDAR_FWD, TACTICS, CAM_RED, OBS_REC, FINISH_HALF, CAUT_LOCK_SEC, CAUT_LOCK_M, CAM_SLOW_SPD
+    global RACE_SPEED, WP_R, FINAL_R, PRE_M, PRE_SPEED, GPS_COAST_SEC, CONTACT_GUARD, LIDAR_FWD, TACTICS, CAM_RED, OBS_REC, FINISH_HALF, CAUT_LOCK_SEC, CAUT_LOCK_M, CAM_SLOW_SPD, CAUT_SPIN_FWD
     ap = argparse.ArgumentParser(description='북항 레이스 주행 (회피 엔진 = 올인원 미션5)')
     ap.add_argument('--allinone', default=ALLINONE_PATH)
     ap.add_argument('--wp', default='', help='"위도,경도;위도,경도" - 주면 field_config 대신 사용')
@@ -1290,6 +1290,7 @@ def main():
     ap.add_argument('--finish-half', type=float, default=FINISH_HALF, help='최종점 도착선 반폭(m). 0 = 반경 판정만')
     ap.add_argument('--lock', type=float, default=0.0, help='조심 모드 방향 고정 시간(초), 거리는 그 절반 m. 0 = 끔')
     ap.add_argument('--cam-slow', type=float, default=CAM_SLOW_SPD, help='카메라 튜브를 최근 3초 안에 봤으면 전진 상한. 0 = 끔')
+    ap.add_argument('--spin-fwd', type=float, default=CAUT_SPIN_FWD, help='조심 모드 회전 때(실제로 안 돌 때) 전진 출력. 0 = 제자리 회전')
     ap.add_argument('--cam-lite', action='store_true', help='카메라: 기억 0.5초, 4 m 안만, 점 반경 0.15 (튜브 밭 대비)')
     ap.add_argument('--lidar-fwd', type=float, default=LIDAR_FWD, help='라이다가 배 중심보다 앞에 달린 거리(m). 0 = 보정 끔')
     ap.add_argument('--mem', type=float, default=MEM_SEC, help='엔진 라이다 점 기억(초). 0 = 끔')
@@ -1304,6 +1305,7 @@ def main():
         set_cam_lite()
     FINISH_HALF = args.finish_half
     CAM_SLOW_SPD = args.cam_slow
+    CAUT_SPIN_FWD = args.spin_fwd
     CAUT_LOCK_SEC, CAUT_LOCK_M = args.lock, args.lock / 2.0
     LIDAR_FWD = args.lidar_fwd
     sys.argv = [sys.argv[0]] + rest          # --ros-args 이하는 rclpy 로
