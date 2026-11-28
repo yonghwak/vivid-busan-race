@@ -357,12 +357,13 @@ class ContactGuardTest(unittest.TestCase):
     def test_missed_point_turns_back(self):
         """실제 배 운동에서 최종점을 반경 밖으로 지나침 -> 예전엔 끝없이 멀어짐(117 m). 지금은 돌아와서 도달."""
         import sim_core
-        saved = rr.TURN_SLOW_SPD
+        saved = rr.TURN_SLOW_SPD, rr.FINISH_HALF
         rr.TURN_SLOW_SPD = 0.0                    # 크게 꺾을 때 감속을 끄면 이 코스는 최종점을 옆 1.6 m 로 지나침 -> 돌아오는 것만 시험
+        rr.FINISH_HALF = 0.0                      # 도착선이면 옆 1.6 m 통과도 완주라 반경 판정만으로 시험
         try:
             s = self._real(sim_core.Sim([(0, 32)], obstacles=sim_core.random_field(9, True)))
         finally:
-            rr.TURN_SLOW_SPD = saved
+            rr.TURN_SLOW_SPD, rr.FINISH_HALF = saved
         r = s.result()
         self.assertTrue(r['done'], f'지나친 점으로 못 돌아옴: {r}')
         self.assertGreaterEqual(s.brain.overshoots, 1, '이 코스는 한 번 지나쳐야 정상 (시나리오 확인)')
@@ -382,6 +383,15 @@ class ContactGuardTest(unittest.TestCase):
         r = self._run('bukhang_1127', True).result()
         self.assertTrue(r['done'], r)
         self.assertEqual(r['contact_events'], 0, f'카메라 켜고도 튜브 접촉: {r}')
+
+    def test_finish_line_counts_off_center_crossing(self):
+        """최종점 도착선: 최종점 옆 2.5 m 로 선을 넘어도 완주 (반경 1.5 m 밖). 중간점은 그대로 반경/끝선 1.5 m."""
+        import sim_core
+        s = sim_core.Sim([(2.5, 20)], obstacles=[(2.5, 12, 0.3), (1.4, 12.2, 0.3), (3.6, 12.2, 0.3), (2.5, 16, 0.3)])
+        s.go()
+        s.run(120.0)
+        self.assertTrue(s.result()['done'], s.result())
+        self.assertTrue(any('도착선 통과' in l or '최종점' in l for l in s.logs))
 
     def test_crossing_boat_no_contact(self):
         for name in ('opponent_cross', 'opponent_cross_late'):

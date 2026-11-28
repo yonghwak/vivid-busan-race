@@ -39,6 +39,9 @@ CORNER_SLOW_M = 3.0        # 중간점 이 거리 안에서 다음 구간이 크
 CORNER_SLOW_DEG = 45.0     #   (이 각도 이상) 가속 끔 -> 엔진 기본 출력으로 코너 진입
 WP_R = 2.0                 # 중간점 도달 반경(m). 대회 '도달' 판정 기준을 08:30 회의에서 확인하고 맞출 것
 FINAL_R = 1.5              # 최종점 도달 반경(m)
+FINISH_HALF = 3.0          # 최종점 '도착선': 최종점을 지나는 진행선 수직선을 최종점 좌우 이 거리 안에서 넘으면 완주. 0 = 끔 (반경만)
+FINISH_EXT = 6.0           #   도착선 모드에선 엔진에 최종점보다 이만큼 뒤 점을 줌 -> 끝 2 m 에서 점 정중앙으로 꺾어 들어가지 않고
+                           #   뚫린 쪽으로 선을 넘음 (11/28 예선 2차: 오른쪽 큰 길 두고 가운데로 가다 부표에 박음)
 OVERSHOOT_M = 1.0          # 점을 반경 밖으로 이만큼 지나치면 그 자리에서 점으로 다시 돌아감 (_overshot)
 REAPP_DEG = 35.0           #   다시 돌아갈 때: 점 방향과 선수각 차이가 이보다 크면 먼저 저속으로 돌려 세움
 REAPP_SPD = 0.20           #   그때 전진 출력 (실제 배 회전 반경: 0.70 이면 약 6 m, 0.20 이면 약 2 m)
@@ -355,11 +358,19 @@ def make_race_brain(ns):
             d = haversine(self.lat, self.lon, *e_pt)
             if d <= (FINAL_R if final else WP_R):
                 return f'{d:.1f} m 안'
-            if not final:
-                xte, along = self._xte(self.lat, self.lon, s_pt, e_pt)
-                if along >= haversine(*s_pt, *e_pt) and abs(xte) <= LINE_PASS_TOL:
+            xte, along = self._xte(self.lat, self.lon, s_pt, e_pt)
+            if along >= haversine(*s_pt, *e_pt):
+                if not final and abs(xte) <= LINE_PASS_TOL:
                     return f'끝선 통과 (옆 {xte:+.1f} m)'
+                if final and FINISH_HALF > 0 and abs(xte) <= FINISH_HALF:
+                    return f'도착선 통과 (최종점 옆 {xte:+.1f} m)'
             return None
+
+        def _eng_end(self, s_pt, e_pt):
+            """엔진에 줄 구간 끝점. 최종 구간 + 도착선 모드면 최종점 너머 FINISH_EXT (진행선 연장)."""
+            if FINISH_HALF > 0 and self.leg == len(self.wps) - 1:
+                return ns['project'](*e_pt, bearing(*s_pt, *e_pt), FINISH_EXT)
+            return e_pt
 
         def _corner_ahead(self, e_pt):
             """다음 구간이 크게 꺾이고 중간점이 가까우면 True."""
@@ -1023,6 +1034,8 @@ def make_race_brain(ns):
                 s_pt, e_pt = self.leg_start, self.wps[self.leg]
             elif self._overshot(t, s_pt, e_pt):
                 s_pt = self.leg_start
+            e_real = e_pt
+            e_pt = self._eng_end(s_pt, e_real)                 # 엔진·전술용 끝점 (도착선 모드면 최종점 너머)
 
             self.psi_hist.append((t, self.psi))
             while self.psi_hist and t - self.psi_hist[0][0] > CG_DETECT_SEC:
@@ -1050,11 +1063,12 @@ def make_race_brain(ns):
                 saved = (ns['M5_SAFE'], ns['M5_ASTAR_BLOCK'], ns['M5_MEM_SEC'])
                 ns['M5_SAFE'], ns['M5_ASTAR_BLOCK'], ns['M5_MEM_SEC'] = SQUEEZE_SAFE, SQUEEZE_BLOCK, 0.0
             try:
-                r = self._reapp_turn(t, e_pt) if self.reapp else None
+                r = self._reapp_turn(t, e_real) if self.reapp else None
                 if r:
                     fwd, turn, info = r
                 else:
                     s_pt = self.leg_start
+                    e_pt = self._eng_end(s_pt, e_real)
                     fwd, turn, info = self._task_avoid_simple(t, s_pt, e_pt)
                 if TACTICS and not r:
                     # 조심 모드 중이고 지도 경로가 있으면 엔진 선택 대신 경로를 끝까지 따라감
@@ -1077,7 +1091,7 @@ def make_race_brain(ns):
                     ns['M5_SAFE'], ns['M5_ASTAR_BLOCK'], ns['M5_MEM_SEC'] = saved
             if TACTICS:
                 self._caut_reset_check(t, s_pt, e_pt)
-            fwd, turn, note = self._shape(fwd, turn, e_pt, t, keep=info.startswith('추월'))
+            fwd, turn, note = self._shape(fwd, turn, e_real, t, keep=info.startswith('추월'))
             xte_me, al_me = self._xte(self.lat, self.lon, s_pt, e_pt)
             if TACTICS and self.ovt['mode'] == 'FOLLOW' and abs(self.ovt['xte'] - xte_me) < FOLLOW_LAT:
                 # 못 앞지르는 배가 내 진행선 위에 있을 때만: 그 배 속도에 맞추고 FOLLOW_GAP 간격 유지 (뒤에서 들이받지 않게)
@@ -1144,7 +1158,7 @@ def stdin_go_thread(clock):
 
 
 def main():
-    global RACE_SPEED, WP_R, FINAL_R, PRE_M, PRE_SPEED, GPS_COAST_SEC, CONTACT_GUARD, LIDAR_FWD, TACTICS, CAM_RED, OBS_REC
+    global RACE_SPEED, WP_R, FINAL_R, PRE_M, PRE_SPEED, GPS_COAST_SEC, CONTACT_GUARD, LIDAR_FWD, TACTICS, CAM_RED, OBS_REC, FINISH_HALF
     ap = argparse.ArgumentParser(description='북항 레이스 주행 (회피 엔진 = 올인원 미션5)')
     ap.add_argument('--allinone', default=ALLINONE_PATH)
     ap.add_argument('--wp', default='', help='"위도,경도;위도,경도" - 주면 field_config 대신 사용')
@@ -1158,6 +1172,8 @@ def main():
     ap.add_argument('--no-guard', action='store_true', help='접촉 탈출 가드 끄기')
     ap.add_argument('--no-tactics', action='store_true', help='전술 레이어(조심 모드/추월/가로지르기) 끄기')
     ap.add_argument('--no-cam', action='store_true', help='카메라 빨간 물체(누운 튜브) 회피 끄기')
+    ap.add_argument('--xte-k', type=float, default=0.0, help='통로 중심선으로 끌어당기는 세기 = 엔진 M5_XTE_K (올인원 0.5). 0 = 올인원 값')
+    ap.add_argument('--finish-half', type=float, default=FINISH_HALF, help='최종점 도착선 반폭(m). 0 = 반경 판정만')
     ap.add_argument('--cam-lite', action='store_true', help='카메라: 기억 0.5초, 4 m 안만, 점 반경 0.15 (튜브 밭 대비)')
     ap.add_argument('--lidar-fwd', type=float, default=LIDAR_FWD, help='라이다가 배 중심보다 앞에 달린 거리(m). 0 = 보정 끔')
     ap.add_argument('--mem', type=float, default=MEM_SEC, help='엔진 라이다 점 기억(초). 0 = 끔')
@@ -1169,6 +1185,7 @@ def main():
     OBS_REC = not args.no_obs
     if args.cam_lite:
         set_cam_lite()
+    FINISH_HALF = args.finish_half
     LIDAR_FWD = args.lidar_fwd
     sys.argv = [sys.argv[0]] + rest          # --ros-args 이하는 rclpy 로
 
@@ -1178,6 +1195,8 @@ def main():
     ns = load_allinone(args.allinone)
     if args.half > 0:
         ns['M5_HALF'] = args.half
+    if args.xte_k > 0:
+        ns['M5_XTE_K'] = args.xte_k
     ns['M5_MEM_SEC'] = args.mem                # -p m5_mem_sec:= 를 따로 주면 올인원 main 에서 그 값이 이김
     cfg_path = os.path.expanduser(os.environ.get('KABOAT_FIELD_CONFIG', ns['FIELD_CONFIG_PATH']))
     if args.wp:
