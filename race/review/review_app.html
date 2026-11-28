@@ -490,7 +490,9 @@ async function viewRun(name) {
         const close = d < 1.5; n++; if (close) near++;
         s += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${close ? 3 : 2.2}" fill="${close ? 'var(--warn)' : 'var(--muted)'}"/>`;
       });
-      const mem = 8; let oldest = 0;
+      // 카메라 기억 시간: 기본 8초, --cam-lite 0.5초. 스냅샷엔 설정값이 없어서 판 전체에서 본 가장 오래된 기억으로 추정
+      if (LD.camMem == null) { let mx = 0; for (const q of LD.recs) for (const c of q.cam) mx = Math.max(mx, c[2]); LD.camMem = mx > 0 ? Math.max(0.5, Math.ceil(mx * 2) / 2) : 8; }
+      const mem = LD.camMem; let oldest = 0;
       for (const [cx_, cy_, age] of r.cam) {
         if (Math.hypot(cx_, cy_) > R0 + 1) continue;
         const [x, y] = P(cx_, cy_); oldest = Math.max(oldest, age);
@@ -505,7 +507,7 @@ async function viewRun(name) {
           ? `<rect x="${(x - 5).toFixed(1)}" y="${(y - 5).toFixed(1)}" width="10" height="10" rx="2" fill="none" stroke="var(--accent)" stroke-width="2.5"><title>추적 #${id} 배 ${v.toFixed(2)} m/s</title></rect><text x="${(x + 7).toFixed(1)}" y="${(y - 6).toFixed(1)}" font-size="10" font-weight="600" fill="var(--accent)">#${id} 배 ${v.toFixed(1)}m/s</text>`
           : `<rect x="${(x - 3.5).toFixed(1)}" y="${(y - 3.5).toFixed(1)}" width="7" height="7" rx="1.5" fill="none" stroke="var(--accent)" stroke-opacity=".35"><title>추적 #${id} ${v.toFixed(2)} m/s</title></rect>`;
       }
-      info.innerHTML = `라이다 점 <b>${n}</b> (1.5 m 안 <b style="color:var(--warn)">${near}</b>) · 카메라 가상 장애물 <b style="color:#e11d48">${r.cam.length}</b>${r.cam.length ? ` (가장 오래 기억 ${oldest.toFixed(1)}초, ${mem}초 지나면 지움)` : ''} · 추적 ${r.trk.length}${boats ? ` (배 ${boats})` : ''}`
+      info.innerHTML = `라이다 점 <b>${n}</b> (1.5 m 안 <b style="color:var(--warn)">${near}</b>) · 카메라 가상 장애물 <b style="color:#e11d48">${r.cam.length}</b>${r.cam.length ? ` (가장 오래 기억 ${oldest.toFixed(1)}초, 이 판은 약 ${mem}초 지나면 지움)` : ''} · 추적 ${r.trk.length}${boats ? ` (배 ${boats})` : ''}`
         + (r.cmd ? ` · 명령 전진 ${r.cmd[0].toFixed(2)} 회전 ${r.cmd[1] >= 0 ? '+' : ''}${r.cmd[1].toFixed(2)}` : '');
       // 회전 명령 방향 화살표
       if (r.cmd && Math.abs(r.cmd[1]) > 0.02) { const k = r.cmd[1] > 0 ? -1 : 1; s += `<path d="M${C},${C - 26} q${k * 14},-6 ${k * 22},6" fill="none" stroke="var(--tag)" stroke-width="2" marker-end="url(#ah)"/>`; }

@@ -203,6 +203,8 @@ class Match(unittest.TestCase):
         cls.d = tempfile.mkdtemp()
         logs = os.path.join(cls.d, 'logs')
         os.makedirs(os.path.join(logs, 'race_cam', '1127_140455'))
+        with open(os.path.join(logs, 'race_cam', '1127_140455', '140530_000.jpg'), 'wb') as f:
+            f.write(b'\xff\xd8')                                        # 14:05:00 출발 때 녹화 중
         os.makedirs(os.path.join(logs, 'race_cam', '1127_150000'))   # 다른 판 카메라
         make_run(logs)                                                 # 출발 14:05:00
         make_run(logs, GO + 600, '1127_141400')                        # 출발 14:15:00
@@ -268,6 +270,11 @@ class Match(unittest.TestCase):
     def test_no_metadata(self):
         r = self.m.match(self.v_none, self.runs, 0.0)
         self.assertFalse(r['ok'])
+
+    def test_stale_cam_not_linked(self):
+        # 11/28 2번째 판: record_cam 을 안 켠 판에 앞 판 카메라 폴더(출발 전에 끝남)가 붙으면 안 됨
+        self.assertTrue(self.m.find_cam(self.logs, 14 * 3600 + 5 * 60, '1127').endswith('1127_140455'))
+        self.assertIsNone(self.m.find_cam(self.logs, 14 * 3600 + 15 * 60, '1127'))   # 14:15 판 - 14:05:30 에 끝난 폴더
 
     def test_setup_links_cam(self):
         r = self.m.match(self.v_apple, self.runs, 0.0)

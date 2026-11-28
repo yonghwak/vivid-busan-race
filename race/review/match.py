@@ -29,6 +29,7 @@ import parse_log  # noqa: E402
 
 CSV_NAME = re.compile(r'allinone_log_(\d{2})(\d{2})_(\d{6})\.csv$')
 CAM_DIR = re.compile(r'(\d{2})(\d{2})_(\d{6})$')
+CAM_SHOT = re.compile(r'^(\d{2})(\d{2})(\d{2})_(\d{3})\.jpg$')      # record_cam 사진 HHMMSS_mmm.jpg
 
 
 def video_start(path):
@@ -120,7 +121,8 @@ def match(video, runs, offset):
 
 
 def find_cam(log_dir, go_sod, mmdd):
-    """출발 순간 직전에 시작된 배 카메라 폴더 (race_cam/<MMDD_HHMMSS>)"""
+    """출발 순간 직전에 시작됐고, 출발 순간에도 아직 찍고 있던 배 카메라 폴더 (race_cam/<MMDD_HHMMSS>).
+    11/28 2번째 판: record_cam 을 안 켰는데 앞 판(09:19) 폴더가 '직전에 시작된 폴더'로 잘못 붙었음 -> 마지막 사진 시각도 봄"""
     best = None
     for d in glob.glob(os.path.join(log_dir, '**', 'race_cam', '*'), recursive=True):
         m = CAM_DIR.search(d.rstrip('/'))
@@ -128,7 +130,16 @@ def find_cam(log_dir, go_sod, mmdd):
             continue
         h = m.group(3)
         t0 = int(h[:2]) * 3600 + int(h[2:4]) * 60 + int(h[4:])
-        if t0 <= go_sod and (best is None or t0 > best[0]):
+        if t0 > go_sod or (best is not None and t0 <= best[0]):
+            continue
+        shots = sorted(f for f in os.listdir(d) if CAM_SHOT.match(f))
+        if not shots:
+            continue
+        s = CAM_SHOT.match(shots[-1])
+        last = int(s.group(1)) * 3600 + int(s.group(2)) * 60 + int(s.group(3)) + int(s.group(4)) / 1000
+        if last < t0:
+            last += 86400                                  # 자정 넘김
+        if last >= go_sod - 2.0:                           # 출발 순간에 녹화 중이었어야 같은 판
             best = (t0, d)
     return best[1] if best else None
 
