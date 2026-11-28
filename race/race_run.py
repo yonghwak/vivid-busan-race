@@ -20,6 +20,8 @@
 """
 import argparse
 import contextlib
+import datetime
+import json
 import math
 import os
 import sys
@@ -145,6 +147,26 @@ V_PER_CMD = 1.2           # 전진 명령 1.0 일 때 속도(m/s) 초기 추정 
 
 INSTANCE = None            # 엔터 입력 스레드가 찾을 RaceBrain
 
+# 주행 리뷰 라이다 화면용 기록 (11/28 신규, 주행 판단엔 영향 없음). 끄기: --no-obs
+OBS_REC = True
+OBS_DT = 0.2               # 기록 간격 (초)
+OBS_BIN_DEG = 2            # 라이다를 이 각도 칸마다 최소거리 하나로 (180칸)
+OBS_MAX_R = 15.0           # 이 거리(m) 안만 기록
+
+
+def obs_path_for(log):
+    """올인원 이벤트 파일 이름에서 날짜시각을 따와 같은 이름의 allinone_obs_*.jsonl 경로.
+    올인원 main 의 log 함수가 노드(self.evf)를 붙잡고 있어서 거기서 찾는다. 못 찾으면 None (기록 안 함)."""
+    for c in (getattr(log, '__closure__', None) or ()):
+        try:
+            f = getattr(c.cell_contents, 'evf', None)
+        except ValueError:
+            continue
+        name = getattr(f, 'name', '')
+        if 'allinone_events_' in name:
+            return name.replace('allinone_events_', 'allinone_obs_').rsplit('.', 1)[0] + '.jsonl'
+    return None
+
 
 def load_allinone(path):
     """올인원 소스를 네임스페이스로 읽음 (tour_run.py 와 같은 방식). __main__ 블록은 실행 안 됨."""
@@ -212,6 +234,8 @@ def make_race_brain(ns):
             self.ovt = {'mode': None, 'id': None}
             self.v_per_cmd = V_PER_CMD
             self.cam_red = []              # 카메라가 본 빨간 물체 점 [위도, 경도, 마지막 본 시각]
+            self._obs_f, self._obs_t, self._obs_n, self._obs_off = None, -1e9, 0, False
+            self._obs_path = obs_path_for(log)   # allinone_events_<stamp>.txt 옆 allinone_obs_<stamp>.jsonl
             self._cam_objs = []            # 로그에 남긴 빨간 물체 위치 (물체당 한 줄)
             self._cam_t_used = None
             self.psi_hist = []             # (시각, 선수각) 최근 CG_DETECT_SEC - 걸림 판정용
@@ -884,6 +908,69 @@ def make_race_brain(ns):
 
         # ---------- 메인 ----------
         def step(self, t):
+            r = self._step_race(t)
+            if OBS_REC:
+                try:
+                    self._obs_write(t, r)
+                except Exception as ex:                  # 기록 실패가 주행을 멈추면 안 됨
+                    if not getattr(self, '_obs_err', False):
+                        self._obs_err = True
+                        self.log(f'[기록] 장애물 스냅샷 기록 실패 -> 끔 ({ex})')
+            return r
+
+        # ---------- 주행 리뷰용 장애물 스냅샷 (주행 판단에는 안 씀) ----------
+        def _obs_write(self, t, r):
+            """OBS_DT 마다 한 줄: 배 기준(x 앞, y 왼쪽, m) 라이다 2도 칸 최소거리 + 카메라 빨간 점 + 추적 물체."""
+            if self._obs_off or t - self._obs_t < OBS_DT:
+                return
+            self._obs_t = t
+            if self._obs_f is None:
+                path = self._obs_path
+                if not path:
+                    self._obs_off = True
+                    return
+                self._obs_f = open(path, 'w', encoding='utf-8')
+                self.log(f'[기록] 장애물 스냅샷 -> {path} ({OBS_DT:.1f}초마다, 주행 리뷰 라이다 화면용)')
+            now = datetime.datetime.now()
+            rec = {'ts': now.strftime('%H:%M:%S.%f')[:11], 'go': self.go,
+                   'lat': self.lat, 'lon': self.lon,
+                   'psi': round(math.degrees(self.psi), 1) if self.psi is not None else None,
+                   'cmd': [round(r[0], 2), round(r[1], 2)]}
+            nb = int(360 / OBS_BIN_DEG)
+            bins = [0] * nb
+            if self.scan is not None and t - self.t_scan < 1.0:
+                for a, d in zip(*self.scan):
+                    if 0.05 < d < OBS_MAX_R:
+                        k = int((math.degrees(a) + 180.0) / OBS_BIN_DEG) % nb
+                        cm = int(d * 100)
+                        if bins[k] == 0 or cm < bins[k]:
+                            bins[k] = cm
+            rec['scan'] = bins                            # 칸 k = -180 + k*OBS_BIN_DEG 도 (왼쪽 +), cm, 0 = 없음
+            if self.lat is not None and self.psi is not None:
+                cam = []
+                for la, lo, seen in self.cam_red:
+                    d, b = self._dist_brg((la, lo))
+                    if d < OBS_MAX_R:
+                        a = -wrap(b - self.psi)
+                        cam.append([round(d * math.cos(a), 2), round(d * math.sin(a), 2), round(t - seen, 1)])
+                rec['cam'] = cam                          # [앞, 왼쪽, 마지막으로 본 뒤 지난 초] - CAM_RED_MEM 넘으면 지워짐
+                trk = []
+                if self.trk.lat0 is not None:
+                    mx, my = self.trk.to_xy(self.lat, self.lon)
+                    for tr in self.trk.tracks:
+                        dx, dy = tr.x - mx, tr.y - my
+                        d = math.hypot(dx, dy)
+                        if d < OBS_MAX_R + 5:
+                            a = -wrap(math.atan2(dx, dy) - self.psi)
+                            trk.append([tr.id, round(d * math.cos(a), 2), round(d * math.sin(a), 2),
+                                        round(tr.speed, 2), 1 if self.trk.is_boat(tr) else 0])
+                rec['trk'] = trk                          # [번호, 앞, 왼쪽, 속도 m/s, 배 판정]
+            self._obs_f.write(json.dumps(rec, separators=(',', ':')) + '\n')
+            self._obs_n += 1
+            if self._obs_n % 25 == 0:
+                self._obs_f.flush()
+
+        def _step_race(self, t):
             self.t_now = t
             if not self.go:
                 return 0.0, 0.0, self._ready_info(t)
@@ -1057,7 +1144,7 @@ def stdin_go_thread(clock):
 
 
 def main():
-    global RACE_SPEED, WP_R, FINAL_R, PRE_M, PRE_SPEED, GPS_COAST_SEC, CONTACT_GUARD, LIDAR_FWD, TACTICS, CAM_RED
+    global RACE_SPEED, WP_R, FINAL_R, PRE_M, PRE_SPEED, GPS_COAST_SEC, CONTACT_GUARD, LIDAR_FWD, TACTICS, CAM_RED, OBS_REC
     ap = argparse.ArgumentParser(description='북항 레이스 주행 (회피 엔진 = 올인원 미션5)')
     ap.add_argument('--allinone', default=ALLINONE_PATH)
     ap.add_argument('--wp', default='', help='"위도,경도;위도,경도" - 주면 field_config 대신 사용')
@@ -1074,10 +1161,12 @@ def main():
     ap.add_argument('--cam-lite', action='store_true', help='카메라: 기억 0.5초, 4 m 안만, 점 반경 0.15 (튜브 밭 대비)')
     ap.add_argument('--lidar-fwd', type=float, default=LIDAR_FWD, help='라이다가 배 중심보다 앞에 달린 거리(m). 0 = 보정 끔')
     ap.add_argument('--mem', type=float, default=MEM_SEC, help='엔진 라이다 점 기억(초). 0 = 끔')
+    ap.add_argument('--no-obs', action='store_true', help='주행 리뷰용 장애물 스냅샷(allinone_obs_*.jsonl) 기록 끄기')
     args, rest = ap.parse_known_args()
     CONTACT_GUARD = not args.no_guard
     TACTICS = not args.no_tactics
     CAM_RED = not args.no_cam
+    OBS_REC = not args.no_obs
     if args.cam_lite:
         set_cam_lite()
     LIDAR_FWD = args.lidar_fwd

@@ -156,6 +156,37 @@ class AppApi(unittest.TestCase):
         self.assertIn('ssh-copy-id', st['log'])
         self.assertEqual(st['host'], 'nobody@nohost.invalid')                 # 다음에 자동으로 채워짐
 
+    def test_lidar(self):
+        # race_run 장애물 스냅샷(allinone_obs_*.jsonl) -> 레이스 시각으로 바꿔서 돌려줌. 잘린 줄은 건너뜀
+        import match
+        d = os.path.join(self.d, 'lid')
+        logs = os.path.join(d, 'logs')
+        runs = os.path.join(d, 'runs')
+        os.makedirs(logs)
+        make_run(logs)                                   # 출발 14:05:00
+        with open(os.path.join(logs, 'allinone_obs_1127_140400.jsonl'), 'w', encoding='utf-8') as f:
+            for i in range(10):
+                f.write(json.dumps({'ts': f'14:05:0{i}.00', 'go': True, 'psi': 0, 'cmd': [0.7, 0],
+                                    'scan': [0] * 179 + [250], 'cam': [[3.0, 1.0, 0.4]], 'trk': [[7, 4, 0, 0.9, 1]]}) + '\n')
+            f.write('{"ts":"14:05:1')                     # 전원 끊김
+        res = match.match(self.video, match.runs_in(logs), 0.0)
+        rd, _ = match.setup(res, logs, runs)
+        self.assertTrue(os.path.lexists(os.path.join(rd, 'allinone_obs_1127_140400.jsonl')))
+        old = ra.DIRS['run']
+        ra.DIRS['run'] = runs
+        try:
+            name = os.path.basename(rd)
+            s, info, _ = self.req('GET', '/api/run/' + name)
+            self.assertTrue(info['lidar'])
+            s, j, _ = self.req('GET', f'/api/run/{name}/lidar')
+            self.assertEqual(s, 200, j)
+            self.assertEqual(len(j['recs']), 10)
+            self.assertEqual(j['recs'][3]['t'], 3.0)
+            self.assertEqual(j['bin_deg'], 2)
+            self.assertEqual(j['recs'][0]['trk'][0][0], 7)
+        finally:
+            ra.DIRS['run'] = old
+
     def test_index(self):
         s, data, _ = self.req('GET', '/', raw=True)
         self.assertEqual(s, 200)

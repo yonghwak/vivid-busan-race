@@ -133,6 +133,13 @@ def find_cam(log_dir, go_sod, mmdd):
     return best[1] if best else None
 
 
+def obs_of(csv_path):
+    """같은 날짜시각의 race_run 장애물 스냅샷 allinone_obs_*.jsonl (11/28 부터). 없으면 None"""
+    p = os.path.realpath(csv_path).replace('allinone_log_', 'allinone_obs_')
+    p = p[:-4] + '.jsonl' if p.endswith('.csv') else p
+    return p if os.path.exists(p) else None
+
+
 def setup(res, log_dir, runs_dir):
     mmdd = CSV_NAME.search(res['csv'])
     mmdd = mmdd.group(1) + mmdd.group(2)
@@ -147,6 +154,9 @@ def setup(res, log_dir, runs_dir):
     link(res['csv'], os.path.basename(res['csv']))
     if res['events']:
         link(res['events'], os.path.basename(res['events']))
+    obs = obs_of(res['csv'])
+    if obs:
+        link(obs, os.path.basename(obs))            # race_run 장애물 스냅샷 (라이다 화면)
     link(res['video'], 'shore' + os.path.splitext(res['video'])[1].lower())
     cam = find_cam(log_dir, g, mmdd)
     if cam:

@@ -195,7 +195,45 @@ def run_info(name):
             'annotations': load_json(os.path.join(d, 'annotations.json'), []),
             'notes': read_text(os.path.join(d, 'notes.md')) or '',
             'report': read_text(os.path.join(d, 'report.md')),
-            'sheets': sheets, 'codes': CODES, 'claude': bool(shutil.which('claude')), 'jobs': jobs}
+            'sheets': sheets, 'codes': CODES, 'claude': bool(shutil.which('claude')), 'jobs': jobs,
+            'lidar': bool(obs_file(d))}
+
+
+def obs_file(d):
+    """판 폴더의 race_run 장애물 스냅샷 (링크가 없으면 로그 옆에서 찾음 - 11/28 전에 만든 판)"""
+    for p in glob.glob(os.path.join(d, 'allinone_obs_*.jsonl')):
+        if os.path.exists(p):
+            return p
+    for c in glob.glob(os.path.join(d, 'allinone_log_*.csv')):
+        p = mt.obs_of(c)
+        if p:
+            return p
+    return None
+
+
+def lidar_data(name):
+    """라이다 화면용: 스냅샷을 레이스 시각(t)으로 바꿔서. 출발 5초 전 ~ 로그 끝."""
+    d = run_dir(name)
+    p = obs_file(d) if d else None
+    if not p:
+        return None
+    go = load_json(os.path.join(d, 'timeline.json'), {}).get('go_sod')
+    if go is None:
+        return None
+    out = []
+    with open(p, encoding='utf-8', errors='replace') as f:
+        for line in f:
+            try:
+                r = json.loads(line.replace('\0', ''))
+                t = round(parse_log.sod(r['ts']) - go, 2)
+            except (ValueError, KeyError, TypeError):
+                continue                               # 전원 끊김으로 잘린 마지막 줄 등
+            if t < -5:
+                continue
+            out.append({'t': t, 'psi': r.get('psi'), 'cmd': r.get('cmd'), 'scan': r.get('scan') or [],
+                        'cam': r.get('cam') or [], 'trk': r.get('trk') or []})
+    nb = len(out[0]['scan']) if out else 180
+    return {'bin_deg': 360 / nb if nb else 2, 'recs': out}
 
 
 def set_go_at(name, go_at):
@@ -375,6 +413,10 @@ class H(BaseHTTPRequestHandler):
         if m:
             info = run_info(unquote(m.group(1)))
             return self._send(200, info) if info else self._err('판 없음', 404)
+        m = re.match(r'^/api/run/([^/]+)/lidar$', p)
+        if m:
+            data = lidar_data(unquote(m.group(1)))
+            return self._send(200, data) if data else self._err('라이다 기록 없음 (11/28 이후 race_run 판부터)', 404)
         m = re.match(r'^/api/run/([^/]+)/prompt$', p)
         if m and run_dir(unquote(m.group(1))):
             return self._send(200, {'prompt': claude_prompt(unquote(m.group(1)))})

@@ -4,7 +4,7 @@
     python3 pull_jetson.py <젯슨계정>@<젯슨IP>          # 또는 ~/.ssh/config 의 별칭 (VS Code 와 같은 이름)
     python3 pull_jetson.py jetson --dest logs
 
-가져오는 것:  ~/allinone_log_*.csv, ~/allinone_events_*.txt  ->  <dest>/
+가져오는 것:  ~/allinone_log_*.csv, ~/allinone_events_*.txt, ~/allinone_obs_*.jsonl(라이다 화면용)  ->  <dest>/
               ~/race_cam/<MMDD_HHMMSS>/*.jpg                  ->  <dest>/race_cam/
 비밀번호 없이 접속돼야 한다 (한 번만: ssh-copy-id <젯슨계정>@<젯슨IP>).
 """
@@ -30,10 +30,12 @@ def sources(host, home):
     """rsync 원본 경로. host=None 이면 home 을 로컬 폴더로 취급 (시험용)."""
     if host is None:
         logs = sorted(glob.glob(os.path.join(home, 'allinone_log_*.csv')) +
-                      glob.glob(os.path.join(home, 'allinone_events_*.txt')))
+                      glob.glob(os.path.join(home, 'allinone_events_*.txt')) +
+                      glob.glob(os.path.join(home, 'allinone_obs_*.jsonl')))
         cam = os.path.join(home, 'race_cam')
         return logs, (cam if os.path.isdir(cam) else None)
-    return [f'{host}:{home}/allinone_log_*.csv', f'{host}:{home}/allinone_events_*.txt'], f'{host}:{home}/race_cam'
+    return [f'{host}:{home}/allinone_log_*.csv', f'{host}:{home}/allinone_events_*.txt',
+            f'{host}:{home}/allinone_obs_*.jsonl'], f'{host}:{home}/race_cam'
 
 
 def rsync(srcs, dst, remote):

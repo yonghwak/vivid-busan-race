@@ -389,5 +389,52 @@ class ContactGuardTest(unittest.TestCase):
             self.assertEqual(r['contact_events'], 0, f'{name}: 가로지르는 배와 접촉 {r}')
 
 
+class ObsRecordTest(unittest.TestCase):
+    """주행 리뷰 라이다 화면용 스냅샷 (allinone_obs_*.jsonl) - 주행에는 영향 없음"""
+
+    def test_path_from_allinone_log_closure(self):
+        class Node:
+            pass
+        node = Node()
+        node.evf = type('F', (), {'name': '/home/x/allinone_events_1128_091915.txt'})()
+
+        def log(msg, _n=node):                 # 올인원 main 의 log 처럼 노드를 붙잡은 클로저
+            return node
+        self.assertEqual(rr.obs_path_for(log), '/home/x/allinone_obs_1128_091915.jsonl')
+        self.assertIsNone(rr.obs_path_for(print))
+
+    def _record(self, name, sec):
+        import json
+        import tempfile
+        import shutil
+        import sim_core
+        d = tempfile.mkdtemp()
+        try:
+            s = sim_core.make_sim(name)
+            s.brain._obs_path = os.path.join(d, 'allinone_obs_test.jsonl')
+            s.go()
+            s.run(sec)
+            s.brain._obs_f.close()
+            with open(s.brain._obs_path, encoding='utf-8') as f:
+                return [json.loads(l) for l in f]
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
+    def test_snapshots_lidar(self):
+        recs = self._record('narrow_gap', 30.0)
+        self.assertGreater(len(recs), 100)                             # 0.2초마다
+        r = recs[-1]
+        self.assertEqual(len(r['scan']), 360 // rr.OBS_BIN_DEG)
+        self.assertTrue(any(v > 0 for rec in recs for v in rec['scan']), '라이다 점이 하나도 안 찍힘')
+        self.assertIn('trk', r)
+        self.assertTrue(any(rec['trk'] for rec in recs), '추적 물체가 하나도 안 찍힘')
+
+    def test_snapshots_camera_points_expire(self):
+        recs = self._record('low_tube', 40.0)                          # 라이다엔 안 보이는 튜브
+        self.assertTrue(any(rec.get('cam') for rec in recs), '카메라 빨간 점이 하나도 안 찍힘')
+        ages = [c[2] for rec in recs for c in rec.get('cam', [])]
+        self.assertLessEqual(max(ages), rr.CAM_RED_MEM + 0.5)           # 기억 시간 지나면 지워짐
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -70,6 +70,7 @@ th{font-size:12px;color:var(--muted);font-weight:600}
 .camflash.on{opacity:1;transform:none}
 .camflash small{display:block;font-weight:500;font-size:13px;opacity:.9}
 .chip.cam{background:#ffe4e6;color:#be123c}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;vertical-align:-1px;margin-right:3px}
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .chip.cam{background:#4c0519;color:#fda4af}}
 .sync{margin-top:10px;padding:10px 12px;border-radius:var(--radius);display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .sync.need{background:rgba(230,150,0,.12);border:1px solid rgba(230,150,0,.45)}
@@ -352,6 +353,13 @@ async function viewRun(name) {
           <div class="info" id="s-info"></div>
         </div>
         ${R.cam.length ? `<div class="panel pad cam"><h3>배 카메라</h3><img id="camimg" alt="배 카메라"><div class="small muted" id="camt"></div></div>` : ''}
+        <div class="panel pad lidar"><div class="row" style="justify-content:space-between"><h3 style="margin:0">라이다 화면 (배 기준, 위 = 뱃머리)</h3>
+            <select id="lidr" class="btn" style="padding:2px 6px"><option value="5">5 m</option><option value="10" selected>10 m</option><option value="15">15 m</option></select></div>
+          ${R.lidar ? `<svg id="lidar" viewBox="0 0 300 300" style="width:100%;aspect-ratio:1;margin-top:6px"></svg>
+          <div class="small muted" id="lidinfo"></div>
+          <div class="row small muted" style="gap:10px;margin-top:4px"><span><i class="dot" style="background:var(--muted)"></i> 라이다 점</span><span><i class="dot" style="background:var(--warn)"></i> 1.5 m 안</span><span><i class="dot" style="background:#e11d48"></i> 카메라 가상 장애물 (흐려질수록 오래 기억 중)</span><span><i class="dot" style="background:var(--accent);border-radius:2px"></i> 추적 물체</span></div>`
+          : '<div class="small muted" style="margin-top:6px">이 판엔 라이다 기록이 없어요. 11/28 새 race_run 으로 돈 판부터 보여요 (allinone_obs_*.jsonl).</div>'}
+        </div>
         <div class="panel pad map"><h3>궤적</h3><svg id="map"></svg></div>
       </div>
     </div>
@@ -452,6 +460,61 @@ async function viewRun(name) {
     mapSvg.innerHTML = s;
   } else mapSvg.outerHTML = '<div class="muted small">GPS 기록 없음</div>';
 
+  // ---- 라이다 화면 (race_run 장애물 스냅샷, 0.2초마다) ----
+  var LD = null;                 // var: 위쪽 seekT(-3) -> draw() 가 이 줄보다 먼저 불려도 안전
+  if (R.lidar) api(`/api/run/${encodeURIComponent(name)}/lidar`).then(d => { LD = d; draw(); }).catch(e => { const i = $('#lidinfo'); if (i) i.textContent = e.message; });
+  const lidSel = $('#lidr'); if (lidSel) lidSel.onchange = () => draw();
+  function lidarAt(t) {
+    const A = LD && LD.recs; if (!A || !A.length) return null;
+    let lo = 0, hi = A.length - 1;
+    while (lo < hi) { const m = (lo + hi + 1) >> 1; if (A[m].t <= t) lo = m; else hi = m - 1; }
+    return Math.abs(A[lo].t - t) < 0.6 ? A[lo] : null;
+  }
+  function drawLidar(t) {
+    const svg = $('#lidar'); if (!svg) return;
+    const info = $('#lidinfo');
+    if (!LD) { info.textContent = '불러오는 중…'; return; }
+    const r = lidarAt(t), R0 = parseFloat(($('#lidr') || {}).value || 10), C = 150, sc = 140 / R0;
+    const P = (x, y) => [C - y * sc, C - x * sc];                  // 배 기준 x 앞, y 왼쪽 -> 화면 위, 왼쪽
+    let s = '';
+    for (const rr of [2, 5, 10, 15]) if (rr <= R0) s += `<circle cx="${C}" cy="${C}" r="${rr * sc}" fill="none" stroke="var(--line)"/><text x="${C + 3}" y="${C - rr * sc + 11}" font-size="9" fill="var(--muted)">${rr} m</text>`;
+    s += `<line x1="${C}" y1="${C}" x2="${C}" y2="${C - R0 * sc}" stroke="var(--line)" stroke-dasharray="3"/>`;
+    if (!r) {
+      info.textContent = '이 시각 기록 없음';
+    } else {
+      const bd = LD.bin_deg; let n = 0, near = 0;
+      r.scan.forEach((cm, k) => {
+        if (!cm) return;
+        const d = cm / 100; if (d > R0) return;
+        const a = (-180 + (k + 0.5) * bd) * Math.PI / 180, [x, y] = P(d * Math.cos(a), d * Math.sin(a));
+        const close = d < 1.5; n++; if (close) near++;
+        s += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${close ? 3 : 2.2}" fill="${close ? 'var(--warn)' : 'var(--muted)'}"/>`;
+      });
+      const mem = 8; let oldest = 0;
+      for (const [cx_, cy_, age] of r.cam) {
+        if (Math.hypot(cx_, cy_) > R0 + 1) continue;
+        const [x, y] = P(cx_, cy_); oldest = Math.max(oldest, age);
+        s += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="4" fill="#e11d48" fill-opacity="${Math.max(0.12, 1 - age / mem).toFixed(2)}" stroke="#e11d48" stroke-opacity=".5"><title>카메라 빨간 점 · 마지막으로 본 뒤 ${age}초</title></circle>`;
+      }
+      let boats = 0;
+      for (const [id, tx, ty, v, boat] of r.trk) {
+        if (Math.hypot(tx, ty) > R0 + 1) continue;
+        const [x, y] = P(tx, ty); if (boat) boats++;
+        // 부표 같은 정지 물체는 흐린 네모만, '배'로 판정된 것만 굵게 + 번호·속도 (부표 줄이 전부 추적돼 글자가 화면을 덮음)
+        s += boat
+          ? `<rect x="${(x - 5).toFixed(1)}" y="${(y - 5).toFixed(1)}" width="10" height="10" rx="2" fill="none" stroke="var(--accent)" stroke-width="2.5"><title>추적 #${id} 배 ${v.toFixed(2)} m/s</title></rect><text x="${(x + 7).toFixed(1)}" y="${(y - 6).toFixed(1)}" font-size="10" font-weight="600" fill="var(--accent)">#${id} 배 ${v.toFixed(1)}m/s</text>`
+          : `<rect x="${(x - 3.5).toFixed(1)}" y="${(y - 3.5).toFixed(1)}" width="7" height="7" rx="1.5" fill="none" stroke="var(--accent)" stroke-opacity=".35"><title>추적 #${id} ${v.toFixed(2)} m/s</title></rect>`;
+      }
+      info.innerHTML = `라이다 점 <b>${n}</b> (1.5 m 안 <b style="color:var(--warn)">${near}</b>) · 카메라 가상 장애물 <b style="color:#e11d48">${r.cam.length}</b>${r.cam.length ? ` (가장 오래 기억 ${oldest.toFixed(1)}초, ${mem}초 지나면 지움)` : ''} · 추적 ${r.trk.length}${boats ? ` (배 ${boats})` : ''}`
+        + (r.cmd ? ` · 명령 전진 ${r.cmd[0].toFixed(2)} 회전 ${r.cmd[1] >= 0 ? '+' : ''}${r.cmd[1].toFixed(2)}` : '');
+      // 회전 명령 방향 화살표
+      if (r.cmd && Math.abs(r.cmd[1]) > 0.02) { const k = r.cmd[1] > 0 ? -1 : 1; s += `<path d="M${C},${C - 26} q${k * 14},-6 ${k * 22},6" fill="none" stroke="var(--tag)" stroke-width="2" marker-end="url(#ah)"/>`; }
+    }
+    s += `<defs><marker id="ah" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="var(--tag)"/></marker></defs>`;
+    s += `<path d="M${C},${C - 11} L${C + 6},${C + 7} L${C},${C + 3} L${C - 6},${C + 7} Z" fill="var(--ink)"/>`;
+    svg.innerHTML = s;
+  }
+
   // ---- 그리기 ----
   function draw() {
     const t = getT();
@@ -473,6 +536,7 @@ async function viewRun(name) {
     }
     const ci = $('#camimg');
     if (ci) { const c = camAt(t); if (c) { const u = media(c[1]); if (ci.dataset.u !== u) { ci.src = u; ci.dataset.u = u; } $('#camt').textContent = '사진 ' + fmtT(c[0]); ci.style.opacity = 1; } else { ci.style.opacity = .25; $('#camt').textContent = '이 시각 사진 없음'; } }
+    drawLidar(t);
     // 빨간 물체 발견 순간부터 2초 동안 영상 위에 배너
     const cf = $('#camflash');
     if (cf) {
