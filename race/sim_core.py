@@ -116,6 +116,7 @@ class Sim:
 
     CAM_FWD, CAM_HALF_DEG, CAM_MIN, CAM_MAX = 0.4, 50.0, 0.4, 8.0
     V_GAIN = 1.0      # 명령 1.0 일 때 속도(m/s). 11/27 실제 배: 명령 0.70 -> 1.83 m/s = 약 2.6 (시험은 1.0 기준)
+    PIVOT_EFF = 1.0   # 전진 0 제자리 회전 때 회전율 배율. 11/28 실제 로그: 전진 0 = 6.7도/초, 전진 0.15~0.3 = 17.6도/초 -> 실제 약 0.4
     YAW_GAIN = 1.2    # 회전 명령 1.0 일 때 회전율(rad/s). 11/27 실제 배 로그: 0.45 -> 0.2~0.28 rad/s = 약 0.5
 
     def camera(self):
@@ -213,7 +214,8 @@ class Sim:
         for m in self.movers:
             m.step(DT)
         self.v += (fwd * self.V_GAIN - self.v) * DT / 1.0
-        npsi = wrap(self.psi - turn * self.YAW_GAIN * DT)      # angular.z + = 좌회전 = 방위 감소
+        piv = self.PIVOT_EFF + (1.0 - self.PIVOT_EFF) * min(1.0, abs(fwd) / 0.15)   # 전진 0 이면 회전이 PIVOT_EFF 배
+        npsi = wrap(self.psi - turn * self.YAW_GAIN * piv * DT)      # angular.z + = 좌회전 = 방위 감소
         nx = self.x + self.v * math.sin(npsi) * DT
         ny = self.y + self.v * math.cos(npsi) * DT
         if self.clearance(nx, ny, npsi) < 0:
@@ -376,6 +378,7 @@ SCENARIOS['venue_low'] = dict(
 # 배 운동 = 실제 배 로그 값 (명령 1.0 -> 2.6 m/s, 회전 1.0 -> 0.5 rad/s). 실제 배는 시뮬 기본보다 2.6배 빠르고 2.4배 덜 돎
 # -> 회전 반경이 약 6배 (최대 회전으로도 반경 약 6~7 m). 늦게 본 물체는 못 피함.
 REAL_DYN = (2.6, 0.5)
+REAL_PIVOT = 0.4       # 실제 배: 전진 0 제자리 회전은 전진 줄 때의 약 40% 만 돎 (11/28 로그 6.7 vs 17.6도/초)
 BH_START = (0.8, -2.2, math.radians(333.0))            # 출발 자세: 폰툰 앞, 선수 333도 (첫 점 방향 296도와 37도 어긋남)
 BH_P1, BH_P2, BH_P3 = (-27.39, 12.85), (-74.53, 36.26), (0.74, -2.65)
 
@@ -458,6 +461,7 @@ def make_sim(name, log=None, seed=1):
             seed=seed, low=sc.get('low', ()), x=x, y=y, psi=psi)
     if sc.get('dyn'):
         s.V_GAIN, s.YAW_GAIN = sc['dyn']      # 실측 코스 = 실제 배 운동
+        s.PIVOT_EFF = REAL_PIVOT
     return s
 
 

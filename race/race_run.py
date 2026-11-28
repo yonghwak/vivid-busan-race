@@ -95,6 +95,11 @@ TACTICS = True             # 끄기: --no-tactics
 CAUT_SPD = 0.25            # 조심 모드 전진 출력
 CAUT_GO = 1.2              # 그 방향으로 이 거리 이상 뚫려 있어야 전진 (아니면 제자리 회전)
 CAUT_TURN = 0.40
+CAUT_SPIN_FWD = 0.15       # 조심 모드 '제자리 회전' 때 전진 출력. 시뮬(제자리 회전 40%): 0 = 실격 2 / 최장 37초, 0.15 = 실격 0 / 7.2초. 11/28 실제 로그: 전진 0 이면 최대 회전 명령에도 6.7도/초,
+                           #   전진 0.15~0.3 이면 17.6도/초 (2.6배). 범퍼(정면 0.7 m)가 걸리면 전진은 0 으로 막힘
+SPIN_MIN_DPS = 8.0         #   실제 회전이 이보다 느릴 때만 위 전진을 줌 (잘 도는데 전진하면 붙은 부표를 밀어 시뮬 narrow_gap 15초 접촉)
+CAUT_AFTER_SEC = 0.0       # 조심 모드 끝난 뒤 이 시간 동안 전진 상한 CAUT_AFTER_SPD (회피 직후 0.70 으로 튀어나가 다음 튜브에 붙는 것 대비)
+CAUT_AFTER_SPD = 0.45
 CAUT_SPIN_BAN = 4.0        # 제자리 회전하다 걸리면 이 시간 동안 그 방향 회전 금지 (반대로 돎)
 NARROW_SPD = 0.35          # 엔진이 '가까이 회피'(2 m만 뚫림)일 때 출력 상한 (엔진 0.50)
 CAUT_L2_SEC = 12.0         # 조심 모드로 이만큼 못 빠져나가면 2단계: '좁은 틈 천천히 통과'
@@ -255,6 +260,7 @@ def make_race_brain(ns):
             self._obs_path = obs_path_for(log)   # allinone_events_<stamp>.txt 옆 allinone_obs_<stamp>.jsonl
             self._cam_objs = []            # 로그에 남긴 빨간 물체 위치 (물체당 한 줄)
             self._cam_t_used = None
+            self.caut_end_t = -1e9         # 조심 모드 끝난 시각 (회피 직후 감속)
             self.cam_seen_t = -1e9         # 카메라 빨간 물체를 마지막으로 본 시각 (튜브 밭 감속)
             self.psi_hist = []             # (시각, 선수각) 최근 CG_DETECT_SEC - 걸림 판정용
             self.overshoots = 0            # 점을 지나쳐서 다시 돌아간 횟수
@@ -668,7 +674,7 @@ def make_race_brain(ns):
                 if abs(th) <= math.radians(30):
                     turn = max(-max_turn, min(max_turn, ns['M5_TURN_K'] * th))
                     return CAUT_SPD, turn, f'조심 - {what} {math.degrees(th):+.0f}도로 천천히 (앞 {hit:.1f} m)'
-                return 0.0, self._caut_spin(t, th), f'조심 - {what} {math.degrees(th):+.0f}도 쪽으로 제자리 회전'
+                return self._spin_fwd(), self._caut_spin(t, th), f'조심 - {what} {math.degrees(th):+.0f}도 쪽으로 제자리 회전'
 
             # ⓪ 지금까지 본 부표 '지도'로 A* 경로를 짜서 그 길을 천천히 따라감 (촘촘한 부표밭 대비)
             plan = self._caut_plan(t, s_pt, e_pt)
@@ -677,7 +683,7 @@ def make_race_brain(ns):
                 if abs(th) <= math.radians(35):
                     turn = max(-max_turn, min(max_turn, ns['M5_TURN_K'] * th))
                     return CAUT_SPD, turn, f'조심 - 지도 경로(여유 {blk:.2f} m) {math.degrees(th):+.0f}도로 천천히'
-                return 0.0, self._caut_spin(t, th), f'조심 - 지도 경로 {math.degrees(th):+.0f}도 쪽으로 제자리 회전'
+                return self._spin_fwd(), self._caut_spin(t, th), f'조심 - 지도 경로 {math.degrees(th):+.0f}도 쪽으로 제자리 회전'
 
             # ① 목표 쪽(±30도)으로 뚫린 길이 있으면 그쪽으로 천천히
             fwd_ok = [z for z in ok if abs(wrap(z[0] - th_goal)) <= math.radians(30)]
@@ -704,7 +710,15 @@ def make_race_brain(ns):
                     return drive(th, hit, f'{"왼" if side > 0 else "오른"}쪽으로 줄 따라')
             # 목표 방향이 거의 뒤(150도 넘음)면 +-180 경계에서 회전 방향이 매 주기 뒤집혀 제자리에서 떨기만 함 -> 정한 쪽으로 고정
             tdir = math.copysign(1.0, th_des) if abs(th_des) < math.radians(150) else side
-            return 0.0, self._caut_spin(t, tdir), f'조심 - {"왼" if side > 0 else "오른"}쪽 줄 따라가려고 회전'
+            return self._spin_fwd(), self._caut_spin(t, tdir), f'조심 - {"왼" if side > 0 else "오른"}쪽 줄 따라가려고 회전'
+
+        def _spin_fwd(self):
+            """제자리 회전 때 전진: 최근 CG_DETECT_SEC 동안 실제로 SPIN_MIN_DPS 보다 덜 돌았으면 CAUT_SPIN_FWD (실제 배는 전진 0 이면 잘 안 돎)."""
+            ph = self.psi_hist
+            if CAUT_SPIN_FWD <= 0 or len(ph) < 2 or ph[-1][0] - ph[0][0] < 0.8:
+                return 0.0
+            rate = abs(wrap(ph[-1][1] - ph[0][1])) / (ph[-1][0] - ph[0][0])
+            return CAUT_SPIN_FWD if rate < math.radians(SPIN_MIN_DPS) else 0.0
 
         def _caut_spin(self, t, want):
             """조심 모드 제자리 회전 방향. 그 방향으로 돌다 걸린 직후(CAUT_SPIN_BAN 초)는 반대로 돎.
@@ -857,6 +871,7 @@ def make_race_brain(ns):
                 return
             if cs['level'] == 1 or passed:
                 self.log(f'{self._tag(t)}조심 모드 끝 ({along - cs["along0"]:+.1f} m 진행) -> 정상 주행')
+                self.caut_end_t = t
                 cs.update(since=None, last=None, along0=None, level=0, side=None, flips=0, route=None)
 
         def _shape(self, fwd, turn, e_pt, t=None, keep=False):
@@ -886,6 +901,10 @@ def make_race_brain(ns):
                     and t - self.cam_seen_t < CAM_SLOW_SEC and fwd > CAM_SLOW_SPD):
                 fwd = CAM_SLOW_SPD                             # 튜브 밭 안: 옆에서 갑자기 나타나는 튜브 대비
                 note += f' | 튜브 밭 - 감속 {CAM_SLOW_SPD:.2f}'
+            if (CAUT_AFTER_SEC > 0 and t is not None and cross != 'BOOST' and self.caut['level'] == 0
+                    and t - self.caut_end_t < CAUT_AFTER_SEC and fwd > CAUT_AFTER_SPD):
+                fwd = CAUT_AFTER_SPD
+                note += f' | 조심 모드 직후 - 감속 {CAUT_AFTER_SPD:.2f}'
             mt = ns['MAX_TURN']
             if (TURN_SLOW_SPD > 0 and cross != 'BOOST' and getattr(self, 'spd', 0.0) > TURN_SLOW_V
                     and abs(turn) >= 0.9 * mt and fwd > TURN_SLOW_SPD):
