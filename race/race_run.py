@@ -106,6 +106,16 @@ CAUT_RESET_SEC = 3.0
 CAUT_MEM_SEC = 15.0        # 조심 모드 지도: 본 라이다 점을 이만큼 기억 (가려진 부표도 지도에 남음, 11/26)
 CAUT_BLOCKS = (0.55, 0.45, 0.38)   # 지도 A* 막힘 여유 - 넓은 것부터 시도 (엔진 기본 0.55 = 통과 틈 1.1 m)
 CAUT_LOOK = 0.8            # 경로에서 이만큼 앞 점을 조준
+CAUT_LOCK_SEC = 6.0        # (A) 조심 모드 지도 경로가 고른 쪽(왼/오른)을 이 시간 동안 또는
+CAUT_LOCK_M = 3.0          #     이만큼 전진할 때까지 유지 - 새 경로가 반대쪽이면 이전 경로 계속 (11/28 예선 1·2차: -65 -> +56 -> -81도 갈팡질팡)
+# (C) 진척 감시: 남은 거리가 PROG_SEC 동안 PROG_M 넘게 안 줄면 한 단계씩 풀어 줌. 줄면 바로 원래대로
+PROG_SEC = 0.0             #   0 = 끔. 15 로 켜면 시뮬 narrow_gap 접촉 최장 9.5초/4판 중 3판 미완 (11/28) -> 기본 끔
+PROG_M = 2.0
+PROG_HALF_ADD = 1.0        #   1단계: 통로 반폭 +1 m (가장자리 틈 사용)
+PROG_CAM_R, PROG_CAM_DEG = 2.0, 30.0   # 2단계: 카메라 가상 장애물은 정면 ±30도 2 m 안만
+PROG_DRIVE_SPD = 0.30      #   3단계: 끝점 방향으로 저속 직진 (닿으면 접촉 가드가 끊음), PROG_DRIVE_SEC 뒤 1단계로 돌아가 다시
+PROG_DRIVE_SEC = 8.0
+PROG_MAX_LVL = 2           #   3단계(저속 직진)는 시뮬 narrow_gap 에서 부표를 계속 밀어 접촉 23회/최장 7.7초 -> 기본 2단계까지만
 # (2) 멈췄거나 느린 상대 배 추월: 그 배 주변 + 앞쪽까지 '큰 가상 장애물'을 엔진에 넣어 크게 돌아가게 함.
 #     배를 충분히 지나면 가상 장애물이 없어지고 엔진이 원래 선으로 끌어당김 (M5_XTE_K).
 OVT_R = 0.6                # 상대 배 중심선에서 가상 장애물 반폭 (1.0 -> 0.6, 11/26: 넓으면 엔진이 '막힘'으로 보고 조심 모드로 기어감)
@@ -246,6 +256,7 @@ def make_race_brain(ns):
             self.reapp = False             # 지나친 점으로 돌아가려고 저속으로 돌려 세우는 중
             self.want_fwd = 0.0            # 범퍼가 막기 전 전진 명령 (걸림 판정용)
             self.opp_v = []                # (시각, 상대 배 진행 속도) 최근 OPP_V_SEC
+            self.prog = {'t0': None, 'rem0': None, 'lvl': 0, 'lvl_t': 0.0}   # (C) 진척 감시
             global INSTANCE
             INSTANCE = self
 
@@ -319,6 +330,7 @@ def make_race_brain(ns):
             self.cg['phase'], self.cg['slow0'] = None, None
             self.ovt = {'mode': None, 'id': None}
             self.psi_hist = []
+            self.prog = {'t0': None, 'rem0': None, 'lvl': 0, 'lvl_t': 0.0}
             if self.leg >= len(self.wps):
                 self.done_t = t
                 over = self._elapsed(t) - TIME_LIMIT
@@ -493,6 +505,13 @@ def make_race_brain(ns):
                             k += 0.3
                         a += 0.5
             cam = [(m[0], m[1]) for m in self.cam_red] if CAM_RED else []
+            if self.prog['lvl'] >= 2 and cam:                  # (C) 2단계: 정면 가까운 것만
+                keep = []
+                for p in cam:
+                    d, b = self._dist_brg(p)
+                    if d < PROG_CAM_R and abs(wrap(b - self.psi)) <= math.radians(PROG_CAM_DEG):
+                        keep.append(p)
+                cam = keep
             inj = set(self._inj)                               # set: 카메라 점 수백 개 x 가상 장애물 수백 개 리스트 비교가 매 주기 돌던 것
             vobs = [v for v in self.pt.get('vobs', []) if v not in inj]
             self.pt['vobs'] = vobs + caps + cam
@@ -739,6 +758,7 @@ def make_race_brain(ns):
             cs = self.caut
             if t - cs.get('route_t', -1e9) >= 0.5:
                 cs['route_t'] = t
+                old = (cs.get('route'), cs.get('route_blk'))
                 cs['route'] = None
                 L = haversine(*s_pt, *e_pt)
                 saved = (ns['M5_MEM_SEC'], ns['M5_ASTAR_BLOCK'], ns['M5_ASTAR_SOFT'])
@@ -753,6 +773,7 @@ def make_race_brain(ns):
                                 break
                     finally:
                         ns['M5_MEM_SEC'], ns['M5_ASTAR_BLOCK'], ns['M5_ASTAR_SOFT'] = saved
+                self._caut_lock(t, s_pt, e_pt, old)
                 if cs['route'] and cs.get('route_log') != cs['route_blk']:
                     cs['route_log'] = cs['route_blk']
                     self.log(f'{self._tag(t)}조심 - 지도로 경로 찾음 (부표 여유 {cs["route_blk"]:.2f} m) -> 그 길로 천천히')
@@ -767,6 +788,56 @@ def make_race_brain(ns):
                     break
             brg = wrap(bearing(*s_pt, *e_pt) + math.atan2(tgt[1] - X0, tgt[0] - A0))
             return -wrap(brg - self.psi), cs['route_blk']
+
+        def _route_side(self, route, s_pt, e_pt):
+            """경로가 지금 자리에서 어느 쪽(+1/-1)으로 비켜 가는지. 거의 곧장이면 0."""
+            A0, X0, _ = self._m5_frame(s_pt, e_pt)
+            xs = [X for A, X in route if A0 - 0.3 <= A <= A0 + 3.0]
+            if not xs:
+                return 0
+            d = sum(xs) / len(xs) - X0
+            return 0 if abs(d) < 0.3 else (1 if d > 0 else -1)
+
+        def _caut_lock(self, t, s_pt, e_pt, old):
+            """(A) 방향 고정: 고른 쪽을 CAUT_LOCK_SEC / CAUT_LOCK_M 동안 유지."""
+            cs = self.caut
+            if not CAUT_LOCK_SEC or not cs.get('route'):
+                return
+            side = self._route_side(cs['route'], s_pt, e_pt)
+            along = self._xte(self.lat, self.lon, s_pt, e_pt)[1]
+            lk = cs.get('lock')
+            live = lk and t - lk[1] < CAUT_LOCK_SEC and along - lk[2] < CAUT_LOCK_M
+            if live and side and lk[0] and side != lk[0] and old[0]:
+                cs['route'], cs['route_blk'] = old                  # 반대쪽 새 경로 무시, 고른 쪽 계속
+                return
+            if side and (not live or not lk[0]):
+                if not lk or lk[0] != side:
+                    self.log(f'{self._tag(t)}조심 - {"왼" if side > 0 else "오른"}쪽 길로 정함 ({CAUT_LOCK_SEC:.0f}초 / {CAUT_LOCK_M:.0f} m 고정)')
+                cs['lock'] = (side, t, along)
+
+        # ---------- (C) 진척 감시 ----------
+        def _progress(self, t, e_real):
+            pg = self.prog
+            rem = haversine(self.lat, self.lon, *e_real)
+            if pg['t0'] is None:
+                pg.update(t0=t, rem0=rem, lvl=0)
+                return
+            if rem < pg['rem0'] - PROG_M:
+                if pg['lvl']:
+                    self.log(f'{self._tag(t)}진척 생김 ({pg["rem0"] - rem:.1f} m) -> 원래 설정으로')
+                pg.update(t0=t, rem0=rem, lvl=0)
+            elif pg['lvl'] == 3 and t - pg['lvl_t'] > PROG_DRIVE_SEC:
+                pg.update(lvl=1, lvl_t=t, t0=t, rem0=rem)
+                self.log(f'{self._tag(t)}진척 감시 - 직진 {PROG_DRIVE_SEC:.0f}초로도 안 됨 -> 1단계부터 다시')
+            elif t - pg['t0'] > PROG_SEC and pg['lvl'] < PROG_MAX_LVL:
+                pg.update(lvl=pg['lvl'] + 1, lvl_t=t, t0=t, rem0=rem)
+                what = {1: f'통로 반폭 +{PROG_HALF_ADD:.0f} m', 2: f'카메라 장애물 정면 ±{PROG_CAM_DEG:.0f}도 {PROG_CAM_R:.0f} m 안만',
+                        3: f'끝점 방향 저속({PROG_DRIVE_SPD:.2f}) 직진'}[pg['lvl']]
+                self.log(f'{self._tag(t)}진척 없음 {PROG_SEC:.0f}초 (남은 {rem:.1f} m) -> {pg["lvl"]}단계: {what}')
+
+        def _prog_drive(self, t, e_real):
+            fwd, turn = self._steer_to(bearing(self.lat, self.lon, *e_real), PROG_DRIVE_SPD)
+            return min(fwd, PROG_DRIVE_SPD), turn, f'진척 없음 3단계 - 끝점 방향 저속 직진 ({PROG_DRIVE_SEC - (t - self.prog["lvl_t"]):.0f}초 남음)'
 
         def _caut_reset_check(self, t, s_pt, e_pt):
             cs = self.caut
@@ -1036,6 +1107,8 @@ def make_race_brain(ns):
                 s_pt = self.leg_start
             e_real = e_pt
             e_pt = self._eng_end(s_pt, e_real)                 # 엔진·전술용 끝점 (도착선 모드면 최종점 너머)
+            if PROG_SEC > 0:
+                self._progress(t, e_real)
 
             self.psi_hist.append((t, self.psi))
             while self.psi_hist and t - self.psi_hist[0][0] > CG_DETECT_SEC:
@@ -1056,7 +1129,9 @@ def make_race_brain(ns):
             saved = None
             if TACTICS and self.caut['since'] is not None and 'ref' in self.pt:
                 self.pt['ref'] = (t, self.lat, self.lon)       # 조심 모드 중엔 엔진의 '밀며 비키기'를 막음 (걸림은 가드가 처리)
-            vr = ns['M5_VOBS_R']
+            vr, hb = ns['M5_VOBS_R'], ns['M5_HALF']
+            if self.prog['lvl'] >= 1:
+                ns['M5_HALF'] = hb + PROG_HALF_ADD                 # (C) 1단계부터: 통로 넓힘
             if CAM_VOBS_R > 0 and self.cam_red:
                 ns['M5_VOBS_R'] = CAM_VOBS_R                   # 카메라 튜브 점을 작게 (끼임 자리 가상 장애물도 같이 작아짐)
             if self._squeeze_raw():
@@ -1064,6 +1139,8 @@ def make_race_brain(ns):
                 ns['M5_SAFE'], ns['M5_ASTAR_BLOCK'], ns['M5_MEM_SEC'] = SQUEEZE_SAFE, SQUEEZE_BLOCK, 0.0
             try:
                 r = self._reapp_turn(t, e_real) if self.reapp else None
+                if r is None and self.prog['lvl'] >= 3:
+                    r = self._prog_drive(t, e_real)
                 if r:
                     fwd, turn, info = r
                 else:
@@ -1086,7 +1163,7 @@ def make_race_brain(ns):
                         if r:
                             fwd, turn, info = r
             finally:
-                ns['M5_VOBS_R'] = vr
+                ns['M5_VOBS_R'], ns['M5_HALF'] = vr, hb
                 if saved:
                     ns['M5_SAFE'], ns['M5_ASTAR_BLOCK'], ns['M5_MEM_SEC'] = saved
             if TACTICS:
