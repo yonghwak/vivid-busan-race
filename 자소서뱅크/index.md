@@ -6,7 +6,7 @@
 | [성장 배경](experiences/family-background.md) | 어린 시절 | 아버지가 조선소 배관 설계, 집에서 도면 공부, 퇴근 인파 속 아버지 | 완성 |
 | [군 조교](experiences/army-drill-instructor.md) | 2023-03~2024-09 | 훈련병 적응 돕기, 전역 후 태도 전환 | 장면 TODO |
 | [조선소 조공](experiences/shipyard-helper.md) | 2024-10~12 | 사고로 즉시 작업 정지, 밀폐 공간 절차, 좁은 구역, 도크·블록 용접 | 완성 |
-| [날샘 회장](experiences/nalsaem-president.md) | 2022~, 회장 2025 | 1학년 때 선배 선체 제작 도움, 대회 3곳 도전, CBL 입선 | 대회명 TODO |
+| [날샘 회장](experiences/nalsaem-president.md) | 2022~, 회장 2025 | 1학년 때 선배 선체 제작 도움, 보트 대회 3곳, CBL 포토에세이 입선(3인), 회원 35명 | 회장 시기 확인 |
 | [여울 회장단](experiences/yeoul-volunteer.md) | 2022~, 회장단 2024-09~2025-08 | 문화부장, 32명 하봉: 새벽 4시 시작·오후 실내로 일정 변경, 매일 밤 피드백·감사 시간 | 완성 (미사용 장면) |
 | [학생기자단](experiences/ksnaj-student-reporter.md) | TODO | 조선 명장 인터뷰, SNAKZINE 기사·영상 | 시기 TODO |
 | [모의 IMO](experiences/2025-mock-imo.md) | 2025 | 팀 '진화', 조사·작성을 번갈아 서로 보완, 호르무즈 안건, 탈락 후 현실과 비교 | 완성 |
