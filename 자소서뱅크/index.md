@@ -7,13 +7,13 @@
 | [군 조교](experiences/army-drill-instructor.md) | 2023-03~2024-09 | 5주 훈련 마지막 밤 "조교님 덕분에 적응했다", 전역 후 태도 전환 | 완성 |
 | [조선소 조공](experiences/shipyard-helper.md) | 2024-10~12 | 사고로 즉시 작업 정지, 밀폐 공간 절차, 좁은 구역, 도크·블록 용접 | 완성 |
 | [날샘 회장](experiences/nalsaem-president.md) | 2022~, 회장 2026 | 1학년 때 선배 선체 제작 도움, 보트 대회 3곳, CBL 포토에세이 입선(3인), 회원 35명 | 거의 완성 |
-| [여울 회장단](experiences/yeoul-volunteer.md) | 2022~, 회장단 2024-09~2025-08 | 문화부장, 32명 하봉: 새벽 4시 시작·오후 실내로 일정 변경, 매일 밤 피드백·감사 시간 | 완성 (미사용 장면) |
+| [여울 회장단](experiences/yeoul-volunteer.md) | 2022~, 회장단 2025~2026, 하봉 2026 여름 | 문화부장, 32명 하봉: 새벽 4시 시작·오후 실내로 일정 변경, 매일 밤 피드백·감사 시간 | 완성 (미사용 장면) |
 | [학생기자단](experiences/ksnaj-student-reporter.md) | 2026-03~12 | 조선 명장 인터뷰, SNAKZINE 기사·영상 | 시기 TODO |
 | [모의 IMO](experiences/2025-mock-imo.md) | 2025 | 팀 '진화', 조사·작성을 번갈아 서로 보완, 호르무즈 안건, 탈락 후 현실과 비교 | 완성 |
 | [함정설계 대회](experiences/2025-naval-ship-design-contest.md) | 2025 (2학년) | 자율주제 팀장(메탄올 연료 함정, 수상 없음), 지정과제 선도 그리기 도움(장려상), 선도가 먼저여야 다음 작업 | 거의 완성 |
-| [국립대학육성사업 모니터링단](experiences/2025-09-national-univ-monitoring.md) | 2025-09~2026-01 | 경영·아동가족학과와 3인 팀, 영상·콘텐츠 기획, 릴스 4·카드뉴스 2, 학장님 인터뷰 | 조회수 TODO |
+| [국립대학육성사업 모니터링단](experiences/2026-09-national-univ-monitoring.md) | 2026-09~2027-01 (진행 중) | 경영·아동가족학과와 3인 팀, 영상·콘텐츠 기획, 릴스 4·카드뉴스 2, 학장님 인터뷰 | 조회수 TODO |
 | [자율운항보트 팀장](experiences/2026-kaboat-team-lead.md) | 2026 | 8명 팀장, 4명 코드 통합, 3파트 조율, 수조 금지 돌파, 동상 / KABOAT 무관 | 거의 완성 |
-| [K-조선 해커톤](experiences/2026-k-shipbuilding-hackathon.md) | 2026-09 | 4인 팀장, 회귀로 청소 시점 추정, 데이터 웹 설계·배포, 수상 없음 | 논문 TODO |
+| [K-조선 해커톤](experiences/2026-k-shipbuilding-hackathon.md) | 2026-09 | 4인 팀장, 회귀로 청소 시점 추정, 데이터 웹 설계·배포, 수상 없음 | 완성 |
 | [보트팀 파트 간 갈등](experiences/2026-boat-interteam-conflict.md) | 2026 | 철 골조(안전) vs 속도 → 직접 GM·GZ 계산해 설득 → 알루미늄 골조 5 kg 감량 | 완성 (미사용) |
 | [AI 활용](experiences/2026-ai-tooling.md) | 2026~ | 채팅만 믿다 → Claude Code로 리뷰 시스템, 겨울 AIX 수업 예정 | 완성 (미사용) |
 | [VIVID BUSAN 3위](experiences/2026-11-vivid-busan-boat-race.md) | 2026-11 | KABOAT 실패 원인 고쳐 2주 뒤 재도전, 역할 분배·리뷰 체계, 8팀 중 3위 | 거의 완성 (미사용 카드) |
