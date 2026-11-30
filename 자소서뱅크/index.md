@@ -3,13 +3,14 @@
 ## 카드 목록 (시간순)
 | 카드 | 시기 | 한 줄 | 상태 |
 |---|---|---|---|
-| [성장 배경](experiences/family-background.md) | 어린 시절 | 아버지가 조선소 배관 설계 | 장면 TODO |
-| [군 조교](experiences/army-drill-instructor.md) | 2023-03~ | 훈련병 적응 돕기, 전역 후 태도 전환 | 장면·전역 시기 TODO |
+| [성장 배경](experiences/family-background.md) | 어린 시절 | 아버지가 조선소 배관 설계, 집에서 도면 공부, 퇴근 인파 속 아버지 | 완성 |
+| [군 조교](experiences/army-drill-instructor.md) | 2023-03~2024-09 | 훈련병 적응 돕기, 전역 후 태도 전환 | 장면 TODO |
 | [조선소 조공](experiences/shipyard-helper.md) | 2024-10~12 | 사고로 즉시 작업 정지, 밀폐 공간 절차, 좁은 구역, 도크·블록 용접 | 완성 |
 | [날샘 회장](experiences/nalsaem-president.md) | 2022~, 회장 2025 | 1학년 때 선배 선체 제작 도움, 대회 3곳 도전, CBL 입선 | 대회명 TODO |
 | [여울 회장단](experiences/yeoul-volunteer.md) | 2022~, 회장단 2024-09~2025-08 | 문화부장, 32명 하봉: 새벽 4시 시작·오후 실내로 일정 변경, 매일 밤 피드백·감사 시간 | 완성 (미사용 장면) |
 | [학생기자단](experiences/ksnaj-student-reporter.md) | TODO | 조선 명장 인터뷰, SNAKZINE 기사·영상 | 시기 TODO |
-| [모의 IMO](experiences/2025-mock-imo.md) | 2025 | 호르무즈 안건, 탈락 후 현실화 | 역할 TODO |
+| [모의 IMO](experiences/2025-mock-imo.md) | 2025 | 팀 '진화', 조사·작성을 번갈아 서로 보완, 호르무즈 안건, 탈락 후 현실과 비교 | 완성 |
+| [함정설계 대회](experiences/2025-naval-ship-design-contest.md) | 2025 (2학년) | 자율주제: 메탄올 연료 친환경 함정 | 역할·결과 TODO |
 | [국립대학육성사업 모니터링단](experiences/2025-09-national-univ-monitoring.md) | 2025-09~2026-01 | 경영·아동가족학과와 3인 팀, 영상·콘텐츠 기획, 학장님까지 찾아뵘 | 수치 TODO |
 | [자율운항보트 팀장](experiences/2026-kaboat-team-lead.md) | 2026 | 8명 팀장, 4명 코드 통합, 3파트 조율, 수조 금지 돌파, 동상 / KABOAT 무관 | 거의 완성 |
 | [K-조선 해커톤](experiences/2026-k-shipbuilding-hackathon.md) | 2026-09 | 4인 팀장, 회귀로 청소 시점 추정, 데이터 웹 설계·배포, 수상 없음 | 논문 TODO |
@@ -35,6 +36,7 @@
 | 직무: 생산·현장 | 조공 |
 | 직무: 자율운항·SW | 보트팀장, VIVID, 해커톤 |
 | 규범·안전·선급 | 모의IMO, 해커톤, 조공(현장 안전 절차) |
+| 직무: 특수선·친환경 | 함정설계 대회(메탄올 연료) |
 | 자기계발·AI | AI 활용 |
 | 지원동기 재료 | 성장배경, 모의IMO |
 
