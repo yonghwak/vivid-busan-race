@@ -14,3 +14,11 @@ race/review/videos/
 race/review/logs/
 race/review/runs/
 race/review/settings.json
+
+# 자소서뱅크 + jaso 스킬
+!/자소서뱅크/
+!/.claude/
+/.claude/*
+!/.claude/skills/
+/.claude/skills/*
+!/.claude/skills/jaso/
