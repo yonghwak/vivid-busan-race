@@ -5,7 +5,7 @@
 |---|---|---|---|
 | [성장 배경](experiences/family-background.md) | 어린 시절 | 아버지가 조선소 배관 설계 | 장면 TODO |
 | [군 조교](experiences/army-drill-instructor.md) | 군 복무 | 훈련병 적응 돕기, 전역 후 태도 전환 | 장면 TODO |
-| [조선소 조공](experiences/shipyard-helper.md) | 2024 | 현대미포 사내협력업체 석 달, 앞 작업 지연이 뒤로 번지는 걸 봄 | 장면 보강 가능 |
+| [조선소 조공](experiences/shipyard-helper.md) | 2024 | 사고로 즉시 작업 정지, 밀폐 공간 절차, 좁은 구역, 도크·블록 용접 | 완성 (정확한 달 TODO) |
 | [날샘 회장](experiences/nalsaem-president.md) | 1학년~ | 대회 3곳 도전, CBL 공모전 입선 | 시기 TODO |
 | [여울 회장단](experiences/yeoul-volunteer.md) | TODO | 의성·제천 1주 농촌봉사 통솔 | 인원 TODO |
 | [학생기자단](experiences/ksnaj-student-reporter.md) | TODO | 조선 명장 인터뷰, SNAKZINE 기사·영상 | 시기 TODO |
@@ -13,6 +13,7 @@
 | [자율운항보트 팀장](experiences/2026-kaboat-team-lead.md) | 2026 | 8명 팀장, 4명 코드 통합, 3파트 조율, 수조 금지 돌파, 동상 / KABOAT 무관 | 거의 완성 |
 | [K-조선 해커톤](experiences/2026-k-shipbuilding-hackathon.md) | 2026 | 데이터 담당·팀 리드, 논문 관계식으로 데이터 구성, 웹 배포 | 수상 TODO |
 | [보트팀 파트 간 갈등](experiences/2026-boat-interteam-conflict.md) | 2026 | 철 골조(안전) vs 속도 → 직접 GM·GZ 계산해 설득 → 알루미늄 골조 5 kg 감량 | 완성 (미사용) |
+| [AI 활용](experiences/2026-ai-tooling.md) | 2026~ | 채팅만 믿다 → Claude Code로 리뷰 시스템, 겨울 AIX 수업 예정 | 완성 (미사용) |
 | [VIVID BUSAN 3위](experiences/2026-11-vivid-busan-boat-race.md) | 2026-11 | KABOAT 실패 원인 고쳐 2주 뒤 재도전, 역할 분배·리뷰 체계, 8팀 중 3위 | 거의 완성 (미사용 카드) |
 
 ## 역량 표
@@ -31,7 +32,8 @@
 | 장비 시운전·현장 조정 | 보트팀장 (INS 정렬 카트 시험, 카메라 인식 조정), VIVID |
 | 직무: 생산·현장 | 조공 |
 | 직무: 자율운항·SW | 보트팀장, VIVID, 해커톤 |
-| 규범·안전·선급 | 모의IMO, 해커톤 |
+| 규범·안전·선급 | 모의IMO, 해커톤, 조공(현장 안전 절차) |
+| 자기계발·AI | AI 활용 |
 | 지원동기 재료 | 성장배경, 모의IMO |
 
 ## 지원 건
