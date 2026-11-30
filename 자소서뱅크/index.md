@@ -4,14 +4,15 @@
 | 카드 | 시기 | 한 줄 | 상태 |
 |---|---|---|---|
 | [성장 배경](experiences/family-background.md) | 어린 시절 | 아버지가 조선소 배관 설계 | 장면 TODO |
-| [군 조교](experiences/army-drill-instructor.md) | 군 복무 | 훈련병 적응 돕기, 전역 후 태도 전환 | 장면 TODO |
-| [조선소 조공](experiences/shipyard-helper.md) | 2024 | 사고로 즉시 작업 정지, 밀폐 공간 절차, 좁은 구역, 도크·블록 용접 | 완성 (정확한 달 TODO) |
-| [날샘 회장](experiences/nalsaem-president.md) | 1학년~ | 대회 3곳 도전, CBL 공모전 입선 | 시기 TODO |
-| [여울 회장단](experiences/yeoul-volunteer.md) | TODO | 의성·제천 1주 농촌봉사 통솔 | 인원 TODO |
+| [군 조교](experiences/army-drill-instructor.md) | 2023-03~ | 훈련병 적응 돕기, 전역 후 태도 전환 | 장면·전역 시기 TODO |
+| [조선소 조공](experiences/shipyard-helper.md) | 2024-10~12 | 사고로 즉시 작업 정지, 밀폐 공간 절차, 좁은 구역, 도크·블록 용접 | 완성 |
+| [날샘 회장](experiences/nalsaem-president.md) | 2022~, 회장 2025 | 1학년 때 선배 선체 제작 도움, 대회 3곳 도전, CBL 입선 | 대회명 TODO |
+| [여울 회장단](experiences/yeoul-volunteer.md) | 2022~, 회장단 2024-09~2025-08 | 문화부장, 32명 하봉: 새벽 4시 시작·오후 실내로 일정 변경, 매일 밤 피드백·감사 시간 | 완성 (미사용 장면) |
 | [학생기자단](experiences/ksnaj-student-reporter.md) | TODO | 조선 명장 인터뷰, SNAKZINE 기사·영상 | 시기 TODO |
 | [모의 IMO](experiences/2025-mock-imo.md) | 2025 | 호르무즈 안건, 탈락 후 현실화 | 역할 TODO |
+| [국립대학육성사업 모니터링단](experiences/2025-09-national-univ-monitoring.md) | 2025-09~2026-01 | 경영·아동가족학과와 3인 팀, 영상·콘텐츠 기획, 학장님까지 찾아뵘 | 수치 TODO |
 | [자율운항보트 팀장](experiences/2026-kaboat-team-lead.md) | 2026 | 8명 팀장, 4명 코드 통합, 3파트 조율, 수조 금지 돌파, 동상 / KABOAT 무관 | 거의 완성 |
-| [K-조선 해커톤](experiences/2026-k-shipbuilding-hackathon.md) | 2026 | 데이터 담당·팀 리드, 논문 관계식으로 데이터 구성, 웹 배포 | 수상 TODO |
+| [K-조선 해커톤](experiences/2026-k-shipbuilding-hackathon.md) | 2026-09 | 4인 팀장, 회귀로 청소 시점 추정, 데이터 웹 설계·배포, 수상 없음 | 논문 TODO |
 | [보트팀 파트 간 갈등](experiences/2026-boat-interteam-conflict.md) | 2026 | 철 골조(안전) vs 속도 → 직접 GM·GZ 계산해 설득 → 알루미늄 골조 5 kg 감량 | 완성 (미사용) |
 | [AI 활용](experiences/2026-ai-tooling.md) | 2026~ | 채팅만 믿다 → Claude Code로 리뷰 시스템, 겨울 AIX 수업 예정 | 완성 (미사용) |
 | [VIVID BUSAN 3위](experiences/2026-11-vivid-busan-boat-race.md) | 2026-11 | KABOAT 실패 원인 고쳐 2주 뒤 재도전, 역할 분배·리뷰 체계, 8팀 중 3위 | 거의 완성 (미사용 카드) |
@@ -19,8 +20,9 @@
 ## 역량 표
 | 역량 | 카드 |
 |---|---|
-| 리더십 | 보트팀장, VIVID(역할 분배), 날샘, 여울, 조교, 해커톤 |
-| 협업 | 보트팀장, 해커톤, 여울, 날샘 |
+| 리더십 | 보트팀장, VIVID(역할 분배), 날샘, 여울(일정 변경), 조교, 해커톤(팀장) |
+| 협업 | 보트팀장, 해커톤, 여울, 날샘, 모니터링단(다른 전공 3인) |
+| 의사소통·기획 | 모니터링단(영상·콘텐츠), 학생기자단, 여울(피드백·감사 시간) |
 | 문제해결 | 보트팀장, VIVID |
 | 실패극복 | **VIVID = 주력 서사 C (사용자 확정)**, 모의IMO |
 | 단점 극복 | VIVID (싫은 소리 못함 → 일을 떠안음 → 역할 분배) |
