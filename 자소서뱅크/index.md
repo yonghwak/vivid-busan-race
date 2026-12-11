@@ -16,7 +16,7 @@
 | [자율운항보트 팀장](experiences/2026-kaboat-team-lead.md) | 2026 | 8명 팀장, 4명 코드 통합, 3파트 조율, 수조 금지 돌파, 동상 / KABOAT 무관 | 거의 완성 |
 | [K-조선 해커톤](experiences/2026-k-shipbuilding-hackathon.md) | 2026-09 | 4인 팀장, 회귀로 청소 시점 추정, 데이터 웹 설계·배포, 수상 없음 | 완성 |
 | [보트팀 파트 간 갈등](experiences/2026-boat-interteam-conflict.md) | 2026 | 철 골조(안전) vs 속도 → 직접 GM·GZ 계산해 설득 → 알루미늄 골조 5 kg 감량 | 완성 (미사용) |
-| [AI 활용](experiences/2026-ai-tooling.md) | 2026~ | 채팅만 믿다 → Claude Code로 리뷰 시스템, 겨울 AIX 수업 예정 | 완성 (미사용) |
+| [AI 활용](experiences/2026-ai-tooling.md) | 2026~ | 계기: CBL 시상 학생포럼에서 다른 팀 협력·극복 과정 듣고 "나도 할 수 있겠다" → 영상·작업·공부에 AI 적용, Claude Code 리뷰 시스템 | 완성 (미사용) |
 | [VIVID BUSAN 3위](experiences/2026-11-vivid-busan-boat-race.md) | 2026-11 | KABOAT 실패 원인 고쳐 2주 뒤 재도전, 역할 분배·리뷰 체계, 8팀 중 3위 | 거의 완성 (미사용 카드) |
 
 ## 역량 표
